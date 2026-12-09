@@ -1,0 +1,114 @@
+{
+  "gstin": "27ZZZZZ9999Z1Z8",
+  "fp": "042026",
+  "version": "GST3.2.4",
+  "b2b": [
+    {
+      "ctin": "07XXXXX7777X1Z4",
+      "inv": [
+        {
+          "inum": "INV-003",
+          "idt": "09-04-2026",
+          "val": 59000,
+          "pos": "07",
+          "rchrg": "N",
+          "inv_typ": "R",
+          "itms": [
+            {
+              "num": 1,
+              "itm_det": {
+                "rt": 18,
+                "txval": 50000,
+                "iamt": 9000,
+                "camt": 0,
+                "samt": 0,
+                "csamt": 0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "b2cs": [
+    {
+      "sply_ty": "INTRA",
+      "pos": "27",
+      "typ": "OE",
+      "rt": 18,
+      "txval": 2500,
+      "camt": 225,
+      "samt": 225
+    }
+  ],
+  "hsn": {
+    "hsn_b2b": [
+      {
+        "hsn_sc": "998314",
+        "num": 1,
+        "desc": "IT services",
+        "uqc": "OTH",
+        "qty": 0,
+        "rt": 18,
+        "txval": 50000,
+        "iamt": 9000,
+        "camt": 0,
+        "samt": 0,
+        "csamt": 0
+      }
+    ]
+  },
+  "cdnur": [
+    {
+      "typ": "B2CL",
+      "ntty": "C",
+      "nt_num": "CN-UR-1",
+      "nt_dt": "11-04-2026",
+      "val": 11800,
+      "pos": "29",
+      "itms": [
+        {
+          "num": 1,
+          "itm_det": {
+            "rt": 18,
+            "txval": 10000,
+            "iamt": 1800,
+            "camt": 0,
+            "samt": 0,
+            "csamt": 0
+          }
+        }
+      ]
+    }
+  ],
+  "b2ba": [
+    {
+      "ctin": "29YYYYY8888Y1ZJ",
+      "inv": [
+        {
+          "inum": "INV-001",
+          "idt": "05-04-2026",
+          "oinum": "INV-001",
+          "oidt": "05-04-2026",
+          "val": 118000,
+          "pos": "29",
+          "rchrg": "N",
+          "inv_typ": "R",
+          "itms": [
+            {
+              "num": 1,
+              "itm_det": {
+                "rt": 18,
+                "txval": 100000,
+                "iamt": 18000,
+                "camt": 0,
+                "samt": 0,
+                "csamt": 0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

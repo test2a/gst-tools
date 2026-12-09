@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GSTR-1 Merger — merge multiple GSTR-1 JSON files, schema-checked</title>
+  <meta name="description" content="Merge multiple GSTR-1 JSON files into one GST-portal-ready return. Section-aware reconciliation, field-level completeness, conflict detection, and schema validation — entirely in your browser.">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Cpath d='M18 30h13l7-8h8M18 38h13l7 8h8' stroke='white' stroke-width='5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+  <div class="page-grid" aria-hidden="true"></div>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="#" aria-label="GSTR-1 Merger home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 8h6l4-4h5"/><path d="M4 16h6l4 4h5"/><path d="M15 4l4 4-4 4"/><path d="M15 12l4 4-4 4"/>
+          </svg>
+        </span>
+        <span class="brand-name">GSTR-1 Merger <span class="brand-tag">LOCAL</span></span>
+      </a>
+      <nav class="header-nav" aria-label="Sections">
+        <a href="#how">How it works</a>
+        <a href="#schema">Schema</a>
+        <a href="#faq">FAQ</a>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="themeIcon">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+          </svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container">
+      <div class="hero-badges">
+        <span class="pill brand">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          Schema-checked output
+        </span>
+        <span class="pill teal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          100% in your browser
+        </span>
+        <span class="pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20"/></svg>
+          No sign-up, no upload
+        </span>
+      </div>
+
+      <h1>Merge GSTR-1 JSONs,<br><span class="grad-text">without losing a rupee.</span></h1>
+      <p class="hero-sub">
+        Drop in fragments from different branches, billing systems or months of work.
+        We read every section, match documents by their real keys, complete half-filled records,
+        reconcile summary rows and emit <strong>one GST-portal-ready JSON</strong> — then validate it
+        against the GSTR-1 schema before you download.
+      </p>
+      <div class="hero-metrics">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 5-6"/></svg> 32 sections mapped</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg> Field-level reconciliation</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> GST 3.2 upload format</span>
+      </div>
+    </section>
+
+    <section class="upload-shell container" id="upload-section">
+      <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Drop GSTR-1 JSON files here or browse">
+        <div class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+          </svg>
+        </div>
+        <div class="drop-title">Drop your GSTR-1 JSON files here, or <span>browse</span></div>
+        <div class="drop-hint">One to fifty files &middot; up to 60 MB total &middot; everything stays on this device</div>
+        <div class="dropzone-actions">
+          <button class="btn btn-primary" type="button" id="chooseFiles">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/></svg>
+            Choose JSON files
+          </button>
+          <button class="btn btn-secondary" type="button" id="loadDemo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></svg>
+            Try the demo set
+          </button>
+        </div>
+        <div class="section-chips" aria-hidden="true">
+          <span class="chip"><span class="dot"></span>B2B</span>
+          <span class="chip"><span class="dot"></span>B2CL</span>
+          <span class="chip"><span class="dot"></span>EXP</span>
+          <span class="chip"><span class="dot"></span>B2CS</span>
+          <span class="chip"><span class="dot"></span>CDNR</span>
+          <span class="chip"><span class="dot"></span>CDNUR</span>
+          <span class="chip"><span class="dot"></span>NIL</span>
+          <span class="chip"><span class="dot"></span>AT</span>
+          <span class="chip"><span class="dot"></span>HSN</span>
+          <span class="chip"><span class="dot"></span>DOC</span>
+        </div>
+      </div>
+      <input type="file" id="fileInput" accept=".json,application/json" multiple hidden>
+      <div id="uploadError" class="hidden" role="alert" style="margin-top:12px"></div>
+    </section>
+
+    <section class="workspace container" id="workspace" hidden>
+      <div id="summaryBar" class="summary-bar" aria-live="polite"></div>
+      <div id="identityBar" class="identity-bar"></div>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Merge workspace"></div>
+      <div id="tabContent" class="panel" role="tabpanel"></div>
+    </section>
+
+    <section class="section-block container" id="how">
+      <div class="section-heading">
+        <div class="eyebrow">The merge, explained</div>
+        <h2>Four steps. No silent assumptions.</h2>
+        <p>Every number that changes, every field that is completed and every value that conflicts is shown to you before you download.</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg></div>
+          <div class="step-num">STEP 01</div>
+          <h3>Read every file</h3>
+          <p>Each JSON is broken into its GSTR-1 sections, field by field. Input shapes such as flat advances or grouped notes are normalised to the upload format.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <div class="step-num">STEP 02</div>
+          <h3>Check the schema</h3>
+          <p>Types, required fields, GSTINs, dates, tax arithmetic and section rules are checked per file. Blocking problems are called out before any merge happens.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6"/><circle cx="6" cy="3" r="2"/><circle cx="18" cy="21" r="2"/><path d="M18 3v6a3 3 0 0 1-3 3H9a3 3 0 0 0-3 3v6"/><circle cx="18" cy="3" r="2"/><circle cx="6" cy="21" r="2"/></svg></div>
+          <div class="step-num">STEP 03</div>
+          <h3>Reconcile by real keys</h3>
+          <p>Invoices are matched on recipient + invoice number, notes on note number, summary rows on place of supply + rate. Missing fields are filled; duplicates collapse; aggregates sum.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></div>
+          <div class="step-num">STEP 04</div>
+          <h3>Download one return</h3>
+          <p>The merged file is re-validated, stripped of portal-only metadata, named <span class="mono">GSTR1_&lt;GSTIN&gt;_&lt;MMYYYY&gt;.json</span>, and ready for the GST portal.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section-block container" id="schema">
+      <div class="section-heading">
+        <div class="eyebrow">Schema &amp; fidelity</div>
+        <h2>Strict on the outside, transparent on the inside.</h2>
+        <p>The GSTN does not publish a formal JSON Schema for the upload file, so this tool ships the next best thing: a documented schema derived from the Returns Offline Tool 3.2 format and the GSTR-1 Save API attribute sheets.</p>
+      </div>
+      <div class="schema-panel">
+        <div class="schema-copy">
+          <h3>What gets checked</h3>
+          <ul class="checks">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Root identity: 15-character GSTIN with check digit, MMYYYY period, version</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Every section's shape, required fields, enums and date format (DD-MM-YYYY)</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Document values against their line items, and CGST/SGST vs IGST split by place of supply</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Duplicate document numbers, B2CL thresholds, HSN digit rules, document-issue arithmetic</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Output re-validation after merge, with zero tolerance for schema errors</li>
+          </ul>
+        </div>
+        <aside class="schema-aside">
+          <div class="section-kicker" style="margin-bottom:8px">
+            <span class="status info">GST 3.2</span>
+            <span class="status neutral">draft-07 subset</span>
+          </div>
+          <div class="mono-block">{
+  "gstin": "27ZZZZZ9999Z1Z8",
+  "fp": "042026",
+  "version": "GST3.2.4",
+  "hash": "hash",
+  "b2b": [ … ],
+  "b2cs": [ … ],
+  "cdnr": [ … ],
+  "hsn": { … },
+  "doc_issue": { … }
+}</div>
+          <p class="muted" style="font-size:11.5px;margin-top:10px">Portal-generated fields such as <span class="mono">chksum</span>, <span class="mono">cflag</span> and <span class="mono">updby</span> are removed from the upload; any non-schema field that had to be dropped is listed in the fidelity report.</p>
+          <div class="aside-actions">
+            <a class="btn btn-secondary btn-sm" href="schema/gstr1.schema.json" download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+              Schema JSON
+            </a>
+            <a class="btn btn-ghost btn-sm" href="samples/branch-mumbai-april.json" download>Sample fragment</a>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section-block container" id="faq">
+      <div class="section-heading">
+        <div class="eyebrow">Questions</div>
+        <h2>Before you file</h2>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>Does my data leave this computer? <span class="plus">+</span></summary>
+          <p>No. Files are read with the browser's File API and merged in memory. There is no server, no analytics call and no upload. Closing the tab clears everything.</p>
+        </details>
+        <details class="faq-item">
+          <summary>What does "merge" do when the same invoice appears twice? <span class="plus">+</span></summary>
+          <p>Documents are matched on their real identity: for B2B, recipient GSTIN + invoice number; for notes, note type + note number; for B2CL and exports, place of supply / export type + invoice number. Exact copies collapse to one. If two files carry different halves of the same document, the missing fields and line items are filled from the other file, and any genuine conflict is reported.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Why do B2CS, HSN and document ranges sometimes add up? <span class="plus">+</span></summary>
+          <p>Those tables are summaries. Two files can legitimately contain different supplies that land on the same place-of-supply + rate key, so matching rows are summed. You can switch to "keep first" if you are merging duplicate copies instead. Invoices are never summed — they are documents.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Can I merge files for different GSTINs or months? <span class="plus">+</span></summary>
+          <p>The tool refuses by default, because the result could not be filed. If you know what you are doing, choose the GSTIN and period in the identity bar; the conflict is still recorded in the report.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Will the output upload to the GST portal? <span class="plus">+</span></summary>
+          <p>The output follows the same structure the Returns Offline Tool writes: <code>gstin</code>, <code>fp</code>, <code>version</code>, <code>hash</code> and only the sections that have data. It is re-validated after merging. Portal-side rules such as invoice-number uniqueness for the financial year still apply, so keep the report with the file.</p>
+        </details>
+        <details class="faq-item">
+          <summary>What happens to fields the schema does not know? <span class="plus">+</span></summary>
+          <p>They are listed in the fidelity report. By default they are removed from the download so the file stays conformant; turn off "Strip non-schema fields" to keep them in a full-fidelity copy.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Are ZIP files from the portal supported? <span class="plus">+</span></summary>
+          <p>Unzip the portal download first and drop the JSON file inside. This tool accepts JSON files only, so the merge stays predictable.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="privacy-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        Local-only · no data leaves your browser
+      </span>
+      <span class="spacer"></span>
+      <div class="footer-links">
+        <a href="#schema">Schema</a>
+        <a href="#faq">FAQ</a>
+        <a href="schema/gstr1.schema.json" download>Download schema</a>
+      </div>
+      <span>Not affiliated with GSTN or the Government of India.</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/gstr1-schema.js"></script>
+  <script src="js/gstr1-core.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "name": "gstr1-merger",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://test2a.github.io/gst-tools/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/test2a/gst-tools.git"
+  },
+  "description": "Local, schema-checked merge of multiple GSTR-1 JSON files",
+  "scripts": {
+    "test": "node tests/merge.test.js",
+    "validate": "node tools/validate.js",
+    "samples": "node tools/make-samples.js",
+    "serve": "python3 serve.py"
+  }
+}

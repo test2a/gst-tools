@@ -1,0 +1,13 @@
+# dependencies (none required, but keep the repo clean)
+node_modules/
+
+# generated outputs
+GSTR1_*.json
+*.report.json
+out/
+dist/
+
+# editor / OS noise
+.DS_Store
+Thumbs.db
+*.log

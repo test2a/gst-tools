@@ -4,7 +4,7 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![GitHub Pages](https://img.shields.io/badge/live-GitHub%20Pages-brightgreen.svg)](https://test2a.github.io/gst-tools/)
-[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen.svg)](tests/merge.test.js)
+[![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen.svg)](tests/merge.test.js)
 
 **Live tool:** https://test2a.github.io/gst-tools/
 
@@ -12,7 +12,7 @@
 
 | # | Tool | What it does | Open |
 | --- | --- | --- | --- |
-| 01 | **GSTR-1 Merger** | Merge multiple GSTR-1 JSON files into one schema-valid return, with section-wise reconciliation and a full fidelity report. | [Launch](https://test2a.github.io/gst-tools/) |
+| 01 | **GSTR-1 Merger** | Merge multiple GSTR-1 JSON files into one schema-valid return, with section-wise reconciliation, HSN / document / ledger checks and inline fixes. | [Launch](https://test2a.github.io/gst-tools/) |
 
 More tools will be added here. Each tool is a self-contained, client-side page.
 
@@ -42,7 +42,8 @@ No build step, no dependencies, no network calls.
 | **3. Analyse** | Produces a per-file section inventory: rows, field paths, field counts, taxable value, tax and documents. This is what the **Section explorer** shows. |
 | **4. Merge** | Matches documents by section-specific keys, unions fields and line items, collapses exact duplicates, and sums summary rows that share a key. Every completion, addition and conflict is recorded. |
 | **5. Finalise** | Applies only safe defaults (`rchrg = N`, `inv_typ = R`, `typ = OE`, HSN UQC, missing place of supply inferred from the recipient GSTIN), recomputes `hash`, strips portal-only metadata, prunes fields the schema does not allow, sorts deterministically and re-validates. |
-| **6. Download** | Writes `GSTR1_<GSTIN>_<MMYYYY>.json`, plus a JSON or Markdown reconciliation report. |
+| **6. Check** | Audits the merged return: HSN/SAC length against turnover, document ranges against the documents present, ledger totals against the HSN summary, and duplicate document numbers. Each check can be disabled, and each finding can be fixed inline. |
+| **7. Download** | Writes `GSTR1_<GSTIN>_<MMYYYY>.json`, plus a JSON or Markdown reconciliation report. |
 
 Everything runs locally. There is no server-side component.
 
@@ -65,6 +66,8 @@ Identity keys are the document/summary keys used by the GST return, not the posi
 | `hsn` | 12 | HSN/SAC + rate + UQC | Rows summed; serial numbers renumbered. Keeps `hsn_b2b` / `hsn_b2c` split, and accepts legacy `data`. |
 | `doc_issue` | 13 | document type + numbering series (`from`/`to`) | Identical series collapse; overlapping or adjacent ranges are unioned with the larger counts; separate series are kept. |
 | `eco`, `ecob2b`, `ecob2c`, `supeco`, … | 14 / 15 | document or summary key, where known | Generic union; documented keys are used for the known shapes. |
+
+**What is added:** only quantities — taxable value, tax heads, cess and quantity. Fields that identify a bucket (rate, place of supply, supply type, HSN/SAC, UQC, period) are never added, because adding them would move the row to a different bucket.
 
 **Why summaries add and documents do not:** an invoice is a document — the same invoice number in two files is the same invoice, so it must be completed, never doubled. A B2CS or HSN row is an aggregate key — two files can carry different supplies that land on the same POS + rate, so the values must add up. Exact duplicates are collapsed in both cases.
 
@@ -102,6 +105,23 @@ The portal remains the final authority. The report exists so every change can be
 
 ---
 
+## Checks and fixes
+
+The **Checks** tab audits the merged return after the merge and lets you fix what it finds. Nothing is changed without your action, and every check can be switched off — the tool always states what it is skipping.
+
+| Check | What it compares | What you can do |
+| --- | --- | --- |
+| **HSN / SAC length** | Every HSN summary code against the length the law requires for your turnover: above ₹5 crore ⇒ 6 digits, above ₹1.5 crore ⇒ 4 digits, otherwise none. Enter the turnover, or just tick *above ₹5 crore*. | See each short code, its length, the required length and its path; correct it in place. |
+| **Document coverage** | Sections that carry documents (B2B, B2CL, exports, credit/debit notes) against the Table 13 document ranges. An invoice present without a matching range is flagged, per document type. | Add or edit the range; the flag clears when the range covers the documents. |
+| **Ledger vs HSN** | Taxable value of B2B + credit/debit notes vs `hsn_b2b` (registered), B2CS vs `hsn_b2c` (consumer), and both together. | See the difference and the amounts on each side, then adjust either side. Only taxable value is compared, because IGST and CGST/SGST can legitimately differ for the same supply. |
+| **Duplicate document numbers** | The same invoice or note number used under two different recipients. The portal requires document numbers to be unique. | Pick the copy to keep; the other is dropped, empty groups are removed, and the removal can be undone. |
+
+Any field in any section can be edited in place. Edits are re-validated immediately and listed in the report with their path, old value and new value. Reset returns a field to the merged value.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
+---
+
 ## Fidelity and reconciliation report
 
 Nothing is changed silently. The **Reconciliation** tab and the downloadable report contain:
@@ -111,6 +131,8 @@ Nothing is changed silently. The **Reconciliation** tab and the downloadable rep
 - overlapping records merged and fields completed;
 - summary values added, with the first value, other value and result;
 - unresolved conflicts, with the chosen value and resolution;
+- user edits, with path, old value and new value;
+- duplicate documents removed, with the copy kept;
 - safe defaults and inferred values, with paths;
 - portal metadata removed (`chksum`, `cflag`, `updby`, …);
 - non-schema fields dropped, with paths and values;
@@ -132,6 +154,8 @@ js/demo.js                 generated demo fragments
 schema/gstr1.schema.json   generated schema (downloadable)
 samples/*.json             three overlapping fragments
 tests/merge.test.js        merge engine tests (Node, no dependencies)
+tests/checks.test.js       checks, edits and duplicate tests (Node)
+CHANGELOG.md               version history
 tools/make-samples.js      regenerates samples + demo
 serve.py                   tiny static server
 ```
@@ -157,7 +181,9 @@ Exit code is `0` only when every input and the merged output are schema-valid. A
 ## Tests
 
 ```bash
+npm test                 # merge + checks suites
 node tests/merge.test.js
+node tests/checks.test.js
 ```
 
 The suite covers:
@@ -178,7 +204,16 @@ The suite covers:
 - schema validity of the full sample set;
 - real-world dialect normalisation;
 - blank HSN codes preserved with a warning rather than invented;
-- field-completion counts not inflated by first-seen groups.
+- field-completion counts not inflated by first-seen groups;
+- HSN length against turnover, and the check being switchable off;
+- document coverage per document type;
+- ledger vs HSN reconciliation, including groups with no HSN rows;
+- duplicate detection across recipients, removal, and undo;
+- inline edits, including an edit that breaks the schema;
+- identity overrides recorded in the report;
+- summary values equal to the running total still being added;
+- the tax rate and other identity fields never being summed;
+- totals being identical whatever order the files arrive in.
 
 ---
 

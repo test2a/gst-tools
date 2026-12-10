@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to the GST Tools project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+The version shown in the app's footer corresponds to the top entry below.
+
+## [Unreleased]
+
+Nothing yet.
+
+## [1.1.0] — 2026-12-10
+
+Adds a **Checks** tab: the merger now audits the merged return the way a reviewer
+would, lets you fix what it finds, and records every action. Every check can be
+switched off, but the reason and the consequence are always stated.
+
+### Added
+
+- **Checks tab** with four reconciliation checks and their settings.
+- **Turnover setting — HSN/SAC length.** Enter the annual aggregate turnover, or tick
+  *above ₹5 crore*. The tool then derives the statutory minimum HSN length
+  (above ₹5 Cr ⇒ 6 digits, above ₹1.5 Cr ⇒ 4 digits, otherwise none) and lists every
+  summary row whose code is shorter, with the code, its length, the required length
+  and its exact path. A "correct and re-check" field fixes a code inline.
+- **Document coverage.** If a section with documents (B2B, B2CL, exports, credit/debit
+  notes) is present but the matching Table 13 document range is empty or missing, it is
+  flagged. The document types are listed separately, so a missing credit-note range is
+  reported as such.
+- **Ledger vs HSN reconciliation.** Three groups are compared on taxable value:
+  registered (B2B ↔ `hsn_b2b`), consumer (B2CS ↔ `hsn_b2c`) and all. A non-zero
+  difference is shown per group with the amounts on each side, so the user can see what
+  to adjust. Groups with no HSN rows at all are reported, not treated as errors.
+- **Duplicate document numbers.** The same invoice or note number under two different
+  recipients (the portal requires document numbers to be unique) is listed with both
+  copies side by side. Choose which copy to keep; the other is dropped from the output,
+  and the removal can be undone. The merged file stays schema-valid.
+- **Inline editing.** Any merged value can be edited in place from the section tables
+  or the Checks cards. Edits are re-validated immediately and listed in the report with
+  their path, old value and new value. A reset returns the field to the merged value.
+- **Bypassable settings.** Every check has its own switch and *Disable all checks* is one
+  click away. A switched-off check is shown as switched off, and the output banner
+  continues to state how many items are still flagged whenever a check is on.
+- **`report.edits`** in the JSON report: applied edits, skipped edits (with the reason)
+  and duplicates removed.
+
+### Changed
+
+- The summary bar and the output tab now reflect *checks* status as well as schema
+  validity, and link straight to the items that still need attention.
+- Empty recipient groups are dropped after a removal, so the output never carries an
+  empty `inv` / `nt` array.
+- Section explorer rows can carry per-field statutory notes (HSN length, and so on).
+
+### Fixed
+
+- **Summary values that equal the running total were dropped.** Merging three files with
+  taxable values 100, 200 and 300 produced 300, silently losing the third supply. Numbers
+  in a summary row are now always added; only genuinely identical rows are collapsed
+  (and only when *Keep first* is selected).
+- **The tax rate, place of supply and supply type were being added.** Merging three 18%
+  rows produced `rt: 54`, which also pushed each row into a different summary bucket and
+  stopped later files from merging into it. These fields identify a bucket and are now
+  left alone.
+- **Totals depended on file order by a paisa.** Rounding after every addition meant
+  `merge([a, b, c])` and `merge([c, b, a])` could differ. Sums are now computed in exact
+  paise, so every order gives the same total.
+- Duplicate detection now scans every section row rather than only rows inside a group,
+  so duplicates across recipients are found.
+- A resolved duplicate remains visible in the Checks card, so it can be undone after
+  the merge re-runs.
+- 92 malformed-input fuzz cases no longer throw; single-object sections are wrapped,
+  a UTF-8 BOM is tolerated, and keys such as `__proto__` are ignored.
+- Document ranges no longer add up when a range is cancelled (from/to swapped or equal
+  counts) are padded deterministically.
+- HSN `desc` is optional, `cdnur` `typ` accepts the documented trio, `b2csa` carries
+  `itms`, `nil` `sply_ty` accepts its four codes, and flat export items are converted
+  to the upload shape.
+
+## [1.0.0] — 2026-12-09
+
+First public release, the GSTR-1 Merger.
+
+### Added
+
+- Merge multiple GSTR-1 JSON files into one schema-valid, portal-ready return, fully
+  in the browser.
+- Draft-07 schema validation of every input and the output, plus semantic checks
+  (GSTIN check digits, period, dates, invoice value vs line items, tax split, B2CL
+  thresholds, HSN rules, document-range arithmetic).
+- Identity-keyed reconciliation by section: documents matched and completed, summaries
+  summed by default, exact duplicates collapsed, and every change recorded.
+- Per-file section explorer, stating what the first file contains, what each later file
+  adds, and what the output contains.
+- Reconciliation report download (JSON or Markdown) next to the return.
+- Synthetic demo and three overlapping sample files, plus a Node CLI
+  (`tools/validate.js`) using the same engine.
+- Test suite with no dependencies (`node tests/merge.test.js`).
+
+---
+
+## Version history quick view
+
+| Version | Date | Headline |
+| --- | --- | --- |
+| 1.1.0 | 2026-12-10 | Checks tab: HSN length, document coverage, ledger reconciliation, duplicates, inline edits, changelog |
+| 1.0.0 | 2026-12-09 | First release of the GSTR-1 Merger |

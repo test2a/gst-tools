@@ -23,9 +23,17 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.1.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
+  var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
+
+  // Keys that are identifying attributes, never quantities. They must not be
+  // added when two rows share a summary key: the rate identifies the bucket.
+  var IDENTITY_KEYS = new Set([
+    'rt', 'pos', 'sply_ty', 'typ', 'omon', 'hsn_sc', 'uqc', 'doc_num', 'sbpcode',
+    'exp_typ', 'ntty', 'ctin', 'etin', 'diff_percent', 'chksum'
+  ]);
 
   var NUMERIC_KEYS = new Set([
     'gt', 'cur_gt', 'val', 'txval', 'iamt', 'camt', 'samt', 'csamt', 'rt',
@@ -72,6 +80,15 @@
     return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
   }
 
+  // Add two money/quantity values in exact paise. Rounding after each step
+  // makes a running total depend on the order the files arrive in (a paisa
+  // drifts between merge([a,b,c]) and merge([c,b,a])), so the sum is done in
+  // integer paise and rounded once on the way out.
+  function addExact(a, b) {
+    var paise = Math.round(Number(a) * 100) + Math.round(Number(b) * 100);
+    return paise / 100;
+  }
+
   function asArray(v) {
     if (Array.isArray(v)) return v;
     if (v === null || v === undefined || v === '') return [];
@@ -98,7 +115,10 @@
     if (typeof v === 'number') {
       return Number.isInteger(v) ? String(v) : String(round2(v));
     }
-    return String(v).trim();
+    // The portal treats document numbers case-insensitively, so "INV-1" and
+    // "inv-1" are the same document. Folding case here keeps them from
+    // slipping through as two separate invoices.
+    return String(v).trim().toUpperCase();
   }
 
   function escapePathKey(v) {
@@ -560,6 +580,18 @@
     });
   }
 
+  var DOC_NUM_CODES = {
+    'invoices': 1, 'invoice': 1, 'invoices for outward supply': 1, 'tax invoice': 1,
+    'revised invoices': 2, 'revised invoice': 2,
+    'debit notes': 4, 'debit note': 4,
+    'credit notes': 5, 'credit note': 5,
+    'receipt vouchers': 6, 'receipt voucher': 6,
+    'payment vouchers': 7, 'payment voucher': 7,
+    'refund vouchers': 8, 'refund voucher': 8,
+    'delivery challans': 9, 'delivery challan': 9,
+    'others': 10, 'other': 10
+  };
+
   function coerceNumbers(node, path, notes) {
     if (Array.isArray(node)) {
       for (var i = 0; i < node.length; i++) coerceNumbers(node[i], path + '[' + i + ']', notes);
@@ -571,6 +603,16 @@
       var p = path ? path + '.' + key : key;
       if (isPlainObject(v) || Array.isArray(v)) {
         coerceNumbers(v, p, notes);
+        return;
+      }
+      if (key === 'sbnum' && typeof v === 'number') {
+        node[key] = String(v);
+        notes.push({ path: p, message: 'Shipping bill number converted to a string.' });
+        return;
+      }
+      if (key === 'doc_num' && typeof v === 'string' && DOC_NUM_CODES[v.trim().toLowerCase()]) {
+        node[key] = DOC_NUM_CODES[v.trim().toLowerCase()];
+        notes.push({ path: p, message: 'Document type label mapped to code ' + node[key] + '.' });
         return;
       }
       if (typeof v === 'string' && NUMERIC_KEYS.has(key)) {
@@ -796,6 +838,15 @@
       }
     }
 
+    // Table 8 uses the four GSTN codes. Files sometimes carry INTER/INTRA; the
+    // recipient class cannot be recovered, so default to the unregistered codes.
+    if (doc.nil && isPlainObject(doc.nil)) {
+      asArray(doc.nil.inv).forEach(function (row) {
+        if (!row) return;
+        if (row.sply_ty === 'INTER') { row.sply_ty = 'INTRB2C'; notes.push({ path: 'nil.inv.sply_ty', message: 'INTER mapped to INTRB2C for Table 8.' }); }
+        if (row.sply_ty === 'INTRA') { row.sply_ty = 'INTRAB2C'; notes.push({ path: 'nil.inv.sply_ty', message: 'INTRA mapped to INTRAB2C for Table 8.' }); }
+      });
+    }
     // Common aliases in Table 8 rows.
     if (doc.nil && isPlainObject(doc.nil)) {
       asArray(doc.nil.inv).forEach(function (row) {
@@ -816,6 +867,21 @@
         });
       }
     }
+
+    // txpd/txpda are the API names of atadj/atadja. Collapse so the same
+    // advance adjustment is never summed twice.
+    [['txpd', 'atadj'], ['txpda', 'atadja']].forEach(function (pair) {
+      var legacy = pair[0];
+      var canonical = pair[1];
+      if (doc[legacy] === undefined) return;
+      if (doc[canonical] === undefined) {
+        doc[canonical] = doc[legacy];
+      } else {
+        doc[canonical] = asArray(doc[canonical]).concat(asArray(doc[legacy]));
+      }
+      delete doc[legacy];
+      notes.push({ path: legacy, message: 'Merged into "' + canonical + '" (same table, API alias).' });
+    });
 
     // Advances: accept the offline tool's nested itms form and the flat form.
     ['at', 'atadj', 'ata', 'atadja', 'txpd', 'txpda'].forEach(function (key) {
@@ -838,6 +904,52 @@
         return row;
       });
     });
+
+    // The offline tool spreadsheet calls Table 8 "exemp".
+    if (doc.exemp !== undefined && doc.nil === undefined) {
+      doc.nil = isPlainObject(doc.exemp) ? doc.exemp : { inv: asArray(doc.exemp) };
+      delete doc.exemp;
+      notes.push({ path: 'exemp', message: 'Renamed to "nil" (Table 8).' });
+    }
+
+    // Flat export items (single object with txval/rt) become the flat array
+    // GSTN expects; {num, itm_det} dialects are flattened too.
+    ['exp', 'expa'].forEach(function (key) {
+      asArray(doc[key]).forEach(function (group) {
+        asArray(group && group.inv).forEach(function (inv) {
+          if (!isPlainObject(inv) || !Array.isArray(inv.itms)) return;
+          inv.itms = inv.itms.map(function (item) {
+            if (isPlainObject(item) && isPlainObject(item.itm_det)) {
+              var d = item.itm_det;
+              return { rt: d.rt, txval: d.txval, iamt: d.iamt, csamt: d.csamt };
+            }
+            return item;
+          });
+        });
+      });
+    });
+
+    // Legacy e-commerce keys map into the GST 3.2 ecom / ecoma objects.
+    var ECO_MAP = {
+      ecob2b: ['ecom', 'b2b'], ecob2c: ['ecom', 'b2c'],
+      ecourp2b: ['ecom', 'urp2b'], ecourp2c: ['ecom', 'urp2c'],
+      ecoab2b: ['ecoma', 'b2ba'], ecoab2c: ['ecoma', 'b2ca'],
+      ecoaurp2b: ['ecoma', 'urp2ba'], ecoaurp2c: ['ecoma', 'urp2ca']
+    };
+    Object.keys(ECO_MAP).forEach(function (legacy) {
+      if (doc[legacy] === undefined) return;
+      var target = ECO_MAP[legacy];
+      if (!isPlainObject(doc[target[0]])) doc[target[0]] = {};
+      doc[target[0]][target[1]] = asArray(doc[target[0]][target[1]]).concat(asArray(doc[legacy]));
+      delete doc[legacy];
+      notes.push({ path: legacy, message: 'Mapped to "' + target[0] + '.' + target[1] + '".' });
+    });
+    if (Array.isArray(doc.eco)) {
+      doc.ecom = isPlainObject(doc.ecom) ? doc.ecom : {};
+      doc.ecom.b2c = asArray(doc.ecom.b2c).concat(doc.eco);
+      delete doc.eco;
+      notes.push({ path: 'eco', message: 'Mapped to "ecom.b2c".' });
+    }
 
     // doc_issue is {doc_det:[{doc_num, docs:[...]}]}.
     if (doc.doc_issue !== undefined) {
@@ -1196,7 +1308,7 @@
 
   var TAX_EXCLUDED_SECTIONS = { hsn: true, doc_issue: true };
 
-  var AUTOFIX_REQUIRED = { rchrg: true, inv_typ: true };
+  var AUTOFIX_REQUIRED = { rchrg: true, inv_typ: true, net_issue: true };
 
   function analyseDocument(entry) {
     var doc = entry.doc;
@@ -1438,7 +1550,7 @@
         }
         if (sv === 0) return;
         if (mode === 'sum') {
-          target[key] = round2(tv + sv);
+          target[key] = addExact(tv, sv);
           if (stats) {
             stats.aggregated++;
             limitPush(stats.aggregations, {
@@ -1588,7 +1700,7 @@
   }
 
   function mergeSummaryInto(target, source, ctx, section, path, file, stats, meta, checkEquivalent) {
-    if (checkEquivalent && summaryRowsEquivalent(target, source)) {
+    if (checkEquivalent && summaryRowsEquivalent(target[SRC_SEEN] || target, source)) {
       if (stats) stats.duplicates++;
       fillMissingFields(target, source);
       return;
@@ -1619,10 +1731,16 @@
         });
         return;
       }
-      if (deepEqual(tv, sv)) return;
+      // Numbers in a summary row are quantities to add, never "already seen":
+      // a row whose value happens to equal the running total must still be
+      // summed. Exact duplicate rows are handled by summaryRowsEquivalent().
+      if (typeof tv !== 'number' || typeof sv !== 'number') {
+        if (deepEqual(tv, sv)) return;
+      }
 
       if (typeof tv === 'number' && typeof sv === 'number') {
         if (key === 'num' || key === 'doc_num') return;
+        if (IDENTITY_KEYS.has(key)) return; // rate/POS/period identify the bucket
         if (tv === 0) {
           target[key] = sv;
           if (stats) stats.filled++;
@@ -1630,7 +1748,7 @@
         }
         if (sv === 0) return;
         if (ctx.strategy === 'sum') {
-          target[key] = round2(tv + sv);
+          target[key] = addExact(tv, sv);
           if (stats) {
             stats.aggregated++;
             limitPush(stats.aggregations, {
@@ -1727,8 +1845,22 @@
         var lo = Math.min(rr.start, existingRange.start);
         var hi = Math.max(rr.end, existingRange.end);
         var unionLen = hi - lo + 1;
-        if (unionLen > 1) newTot = Math.max(newTot, unionLen);
+        var overlapLen = Math.max(0, Math.min(rr.end, existingRange.end) - Math.max(rr.start, existingRange.start) + 1);
+        var adjacent = ((rr.end + 1) === existingRange.start) || ((existingRange.end + 1) === rr.start);
+        if (overlapLen > 0) {
+          // Same document counted twice: keep the larger cancellation once.
+          var cancelInOverlap = Math.round(numOrZero(existing.cancel) * (overlapLen / (existingRange.end - existingRange.start + 1)));
+          var cancelInOverlap2 = Math.round(numOrZero(row.cancel) * (overlapLen / (rr.end - rr.start + 1)));
+          var otherCancel = numOrZero(existing.cancel) + numOrZero(row.cancel) - cancelInOverlap - cancelInOverlap2;
+          newCancel = Math.max(cancelInOverlap, cancelInOverlap2) + Math.max(0, otherCancel);
+        } else {
+          // Disjoint or adjacent ranges are distinct documents: add cancellations.
+          newCancel = numOrZero(existing.cancel) + numOrZero(row.cancel);
+        }
+        // A disjoint range longer than its totnum means totnum grows to cover it.
+        if (unionLen > newTot) newTot = unionLen;
         var width = Math.max(rr.width, existingRange.width);
+        if (width === 1 && unionLen > 9) width = 2;
         var fmt = function (n) { return rr.prefix + String(n).padStart(width, '0'); };
         existing.from = fmt(lo);
         existing.to = fmt(hi);
@@ -1894,8 +2026,20 @@
     return { value: out, stats: stats };
   }
 
+  // Exact-duplicate collapse only makes sense when identical rows are copies.
+  // For same-key aggregation sections the user is asked whether they are the
+  // same supplies; only if they say so (duplicatePolicy 'dedupe') are exact rows
+  // collapsed. The default 'sum' adds every distinct value.
+  function shouldCollapseExactDuplicates(meta, ctx) {
+    if (meta.kind === 'summary' || meta.kind === 'nested' || meta.kind === 'hsn' || meta.kind === 'advance') {
+      return ctx.duplicatePolicy === 'dedupe';
+    }
+    return true;
+  }
+
   function mergeSummaryArray(meta, rowsByFile, ctx, stats) {
     var map = new Map();
+    var collapse = shouldCollapseExactDuplicates(meta, ctx);
     rowsByFile.forEach(function (entry) {
       asArray(entry.rows).forEach(function (row, ri) {
         if (!isPlainObject(row)) return;
@@ -1904,14 +2048,16 @@
         if (!existing) {
           var c = clone(row);
           c[SRC] = entry.file;
+          c[SRC_SEEN] = clone(row);
           map.set(k, c);
           stats.outputRows++;
         } else {
           stats.overlaps++;
-          if (deepEqualIgnoring(existing, row)) {
+          if (collapse && summaryRowsEquivalent(existing[SRC_SEEN] || existing, row)) {
             stats.duplicates++;
+            fillMissingFields(existing, row);
           } else {
-            mergeSummaryInto(existing, row, ctx, meta.key, meta.key + '[' + k + ']', entry.file, stats, meta, true);
+            mergeSummaryInto(existing, row, ctx, meta.key, meta.key + '[' + k + ']', entry.file, stats, meta, collapse);
           }
         }
       });
@@ -1962,12 +2108,13 @@
         if (!existing) {
           var c = clone(row);
           c[SRC] = part.file.name;
+          c[SRC_SEEN] = clone(row);
           if (!Array.isArray(c.itms)) c.itms = [];
           map.set(k, c);
           stats.outputRows++;
           stats.groups++;
         } else {
-          if (deepEqualIgnoring(existing, row)) { stats.duplicates++; return; }
+          if (shouldCollapseExactDuplicates({ kind: 'advance' }, ctx) && deepEqualIgnoring(existing[SRC_SEEN] || existing, row)) { stats.duplicates++; return; }
           var tmp = {};
           Object.keys(row).forEach(function (kk) {
             if (kk !== 'itms') tmp[kk] = row[kk];
@@ -2029,6 +2176,7 @@
         if (!existing) {
           var c = clone(row);
           c[SRC] = entry.file;
+          c[SRC_SEEN] = clone(row);
           map.set(key, c);
           register(c);
           stats.outputRows++;
@@ -2036,7 +2184,7 @@
         }
         var oldKey = summaryKey(metaLite, existing, 0);
         stats.overlaps++;
-        if (summaryRowsEquivalent(existing, row)) {
+        if (shouldCollapseExactDuplicates(metaLite, ctx) && summaryRowsEquivalent(existing[SRC_SEEN] || existing, row)) {
           stats.duplicates++;
           fillMissingFields(existing, row);
         } else {
@@ -2286,6 +2434,8 @@
       curGt: curGt,
       gstinOptions: gstinList,
       fpOptions: fpList,
+      gstinList: gstinList,
+      fpList: fpList,
       conflicts: conflicts,
       blocking: !gstin || !fp || (gstinConflict && !options.gstin) || (fpConflict && !options.fp)
     };
@@ -2514,6 +2664,13 @@
     if (doc.doc_issue && Array.isArray(doc.doc_issue.doc_det)) {
       doc.doc_issue.doc_det.forEach(function (det) {
         if (!Array.isArray(det.docs)) return;
+        det.docs.forEach(function (row) {
+          if (!isPlainObject(row)) return;
+          if (typeof row.net_issue !== 'number') {
+            row.net_issue = Math.max(0, numOrZero(row.totnum) - numOrZero(row.cancel));
+            note(def, '$.doc_issue', 'net_issue derived as totnum - cancel.');
+          }
+        });
         det.docs.sort(function (a, b) {
           return String(a.from).localeCompare(String(b.from), undefined, { numeric: true });
         });
@@ -2551,6 +2708,14 @@
     return out;
   }
 
+  function stripSeenTags(value) {
+    if (Array.isArray(value)) { value.forEach(stripSeenTags); return value; }
+    if (!isPlainObject(value)) return value;
+    if (value[SRC_SEEN] !== undefined) delete value[SRC_SEEN];
+    Object.keys(value).forEach(function (k) { stripSeenTags(value[k]); });
+    return value;
+  }
+
   function orderDocument(doc) {
     var out = {};
     ROOT_ORDER.forEach(function (key) {
@@ -2575,6 +2740,15 @@
       if (merged[meta.key] !== undefined) out[meta.key] = merged[meta.key];
     });
 
+    stripSeenTags(out);
+    ['b2b', 'b2ba', 'b2cl', 'b2cla', 'exp', 'expa', 'cdnr', 'cdnra'].forEach(function (key) {
+      if (!Array.isArray(out[key])) return;
+      var meta = SECTION_BY_KEY[key];
+      if (!meta) return;
+      out[key] = out[key].filter(function (g) {
+        return !isPlainObject(g) || (Array.isArray(g[meta.childProp]) && g[meta.childProp].length > 0);
+      });
+    });
     applyDefaults(out, ctx);
     renumberOutput(out);
 
@@ -2588,6 +2762,423 @@
 
     ctx.droppedNonSchema = droppedNonSchema;
     return out;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Cross-section checks: HSN length, document coverage, reconciliation,
+  // duplicate documents. Controlled by options.checks.
+  // ---------------------------------------------------------------------------
+
+  function defaultChecks(options) {
+    var c = (options && options.checks) || {};
+    return {
+      hsn: c.hsn !== false,
+      documents: c.documents !== false,
+      reconcile: c.reconcile !== false,
+      duplicates: c.duplicates !== false
+    };
+  }
+
+  function sumTaxOf(value) {
+    var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+    walkObjects(value, function (obj) {
+      if (typeof obj.txval === 'number') o.taxable += obj.txval;
+      if (typeof obj.iamt === 'number') o.igst += obj.iamt;
+      if (typeof obj.camt === 'number') o.cgst += obj.camt;
+      if (typeof obj.samt === 'number') o.sgst += obj.samt;
+      if (typeof obj.csamt === 'number') o.cess += obj.csamt;
+    }, '');
+    return o;
+  }
+
+  function hsnRequiredLength(turnover) {
+    if (!turnover) return null;
+    var n = Number(turnover);
+    if (!isFinite(n) || n <= 0) return null;
+    if (n > 50000000) return 6;
+    if (n > 15000000) return 4;
+    return null;
+  }
+
+  function checkHsn(checks, options, output) {
+    var turnover = options && options.turnover ? Number(options.turnover) : null;
+    if (!isFinite(turnover) || turnover <= 0) turnover = null;
+    var above = !!(options && options.above5Cr === true);
+    var required = above ? 6 : (turnover ? hsnRequiredLength(turnover) : null);
+    var result = {
+      enabled: checks.hsn,
+      above5Cr: above,
+      turnover: turnover,
+      requiredLength: required,
+      scanned: 0,
+      invalid: [],
+      invalidCount: 0
+    };
+    if (!checks.hsn || !required) return result;
+    if (output.hsn && isPlainObject(output.hsn)) {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+        asArray(output.hsn[arrKey]).forEach(function (row, i) {
+          if (!isPlainObject(row)) return;
+          result.scanned += 1;
+          var code = row.hsn_sc === undefined || row.hsn_sc === null ? '' : String(row.hsn_sc);
+          if (!/^[0-9]+$/.test(code) || code.length < required) {
+            result.invalidCount += 1;
+            if (result.invalid.length < 300) {
+              result.invalid.push({
+                table: arrKey,
+                index: i,
+                path: '$.hsn.' + arrKey + '[' + i + '].hsn_sc',
+                code: code,
+                length: code.length,
+                required: required,
+                desc: row.desc || row.user_desc || ''
+              });
+            }
+          }
+        });
+      });
+    }
+    return result;
+  }
+
+  function docTypeRanges(doc, docNum) {
+    var out = [];
+    asArray(doc && doc.doc_issue && doc.doc_issue.doc_det).forEach(function (det) {
+      if (!det || Number(det.doc_num) !== docNum) return;
+      asArray(det.docs).forEach(function (row) {
+        if (isPlainObject(row)) out.push(row);
+      });
+    });
+    return out;
+  }
+
+  function documentCoverage(checks, output) {
+    var requirements = [
+      { kind: 'b2b', keys: ['b2b', 'b2ba'], section: 'B2B invoices / amendments', what: 'B2B invoices', docNum: [1] },
+      { kind: 'b2cl', keys: ['b2cl', 'b2cla'], section: 'B2C large invoices', what: 'B2C large invoices', docNum: [1, 7] },
+      { kind: 'exp', keys: ['exp', 'expa'], section: 'Exports', what: 'Export invoices', docNum: [1, 8] },
+      { kind: 'cdnr', keys: ['cdnr', 'cdnra'], section: 'Credit / debit notes (registered)', what: 'Credit notes', docNum: [5, 6] },
+      { kind: 'cdnur', keys: ['cdnur', 'cdnura'], section: 'Credit / debit notes (unregistered)', what: 'Credit notes', docNum: [5, 6] }
+    ];
+    var rows = [];
+    requirements.forEach(function (req) {
+      var docsPresent = req.keys.some(function (k) { return output[k] !== undefined; });
+      if (!docsPresent) return;
+      var covered = req.docNum.some(function (num) { return docTypeRanges(output, num).length > 0; });
+      rows.push({
+        kind: req.kind,
+        section: req.section,
+        what: req.what,
+        present: true,
+        covered: covered,
+        docNumbers: req.docNum,
+        severity: covered ? 'ok' : 'warning',
+        reason: covered ? 'Document ranges present' : 'Sale/note data exists but the document summary (Table 13) has no range for this document type.'
+      });
+    });
+    return { enabled: checks.documents, missing: rows.filter(function (r) { return !r.covered; }), rows: rows };
+  }
+
+  var RECON_GROUPS = [
+    {
+      id: 'registered',
+      label: 'Registered (B2B)',
+      detail: 'B2B invoices + amendments vs the HSN/SAC B2B summary',
+      ledger: ['b2b', 'b2ba', 'cdnr', 'cdnra'],
+      hsn: ['hsn_b2b'],
+      note: 'The HSN B2B summary should equal B2B invoices plus amendments, credit and debit notes to registered persons.'
+    },
+    {
+      id: 'consumer',
+      label: 'Consumer (B2C) and exports',
+      detail: 'B2CS + amendments + unregistered notes + export invoices vs the HSN/SAC B2C summary',
+      ledger: ['b2cs', 'b2csa', 'cdnur', 'cdnura', 'exp', 'expa', 'b2cl', 'b2cla'],
+      hsn: ['hsn_b2c'],
+      note: 'The HSN B2C summary should equal B2C summary rows, unregistered credit notes and export / B2CL invoices.'
+    },
+    {
+      id: 'all',
+      label: 'All outward supplies',
+      detail: 'Every ledger section vs the complete HSN/SAC summary',
+      ledger: ['b2b', 'b2ba', 'b2cl', 'b2cla', 'exp', 'expa', 'b2cs', 'b2csa', 'cdnr', 'cdnra', 'cdnur', 'cdnura'],
+      hsn: ['hsn_b2b', 'hsn_b2c', 'data'],
+      note: 'Total ledger taxable value should equal the total HSN summary.'
+    }
+  ];
+
+  function reconciliation(checks, output) {
+    var hsn = output.hsn || {};
+    var out = { enabled: checks.reconcile, groups: [] };
+    RECON_GROUPS.forEach(function (g) {
+      var ledger = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+      g.ledger.forEach(function (k) {
+        if (output[k] === undefined) return;
+        var t = sumTaxOf(output[k]);
+        ledger.taxable += t.taxable; ledger.igst += t.igst; ledger.cgst += t.cgst; ledger.sgst += t.sgst; ledger.cess += t.cess;
+      });
+      var hsnTot = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+      g.hsn.forEach(function (arrKey) {
+        asArray(hsn[arrKey]).forEach(function (row) {
+          if (!isPlainObject(row)) return;
+          hsnTot.taxable += numOrZero(row.txval);
+          hsnTot.igst += numOrZero(row.iamt);
+          hsnTot.cgst += numOrZero(row.camt);
+          hsnTot.sgst += numOrZero(row.samt);
+          hsnTot.cess += numOrZero(row.csamt);
+        });
+      });
+      var hsnPresent = g.hsn.some(function (k) { return hsn[k] !== undefined; });
+      var diff = {
+        taxable: round2(hsnTot.taxable - ledger.taxable),
+        igst: round2(hsnTot.igst - ledger.igst),
+        cgst: round2(hsnTot.cgst - ledger.cgst),
+        sgst: round2(hsnTot.sgst - ledger.sgst),
+        cess: round2(hsnTot.cess - ledger.cess)
+      };
+      // Only taxable value must tie. HSN rows may carry the tax under a different
+      // head (IGST vs CGST/SGST), so tax components are reported, not enforced.
+      var tolerance = 1;
+      var balanced = hsnPresent && Math.abs(diff.taxable) <= tolerance;
+      out.groups.push({
+        id: g.id,
+        label: g.label,
+        detail: g.detail,
+        note: g.note,
+        ledgerSections: g.ledger,
+        hsnSections: g.hsn,
+        hsnPresent: hsnPresent,
+        ledger: { taxable: round2(ledger.taxable), igst: round2(ledger.igst), cgst: round2(ledger.cgst), sgst: round2(ledger.sgst), cess: round2(ledger.cess) },
+        hsn: { taxable: round2(hsnTot.taxable), igst: round2(hsnTot.igst), cgst: round2(hsnTot.cgst), sgst: round2(hsnTot.sgst), cess: round2(hsnTot.cess) },
+        diff: diff,
+        balanced: balanced,
+        hsnMissing: !hsnPresent && ledger.taxable > 0,
+        balanced_or_missing: balanced || (!hsnPresent && ledger.taxable === 0)
+      });
+    });
+    return out;
+  }
+
+  function duplicateDocuments(checks, output) {
+    var groups = [];
+    if (!checks.duplicates) return { enabled: false, groups: [], count: 0 };
+
+    function pushGroup(kind, label, keyOf, rows) {
+      var seen = Object.create(null);
+      rows.forEach(function (r) {
+        var k = keyOf(r.where);
+        if (!k) return;
+        if (!seen[k]) seen[k] = [];
+        seen[k].push(r);
+      });
+      Object.keys(seen).forEach(function (k) {
+        if (seen[k].length < 2) return;
+        groups.push({
+          kind: kind,
+          label: label,
+          key: k,
+          count: seen[k].length,
+          entries: seen[k].map(function (r) { return r.where; })
+        });
+      });
+    }
+
+    var b2bRows = [];
+    asArray(output.b2b).forEach(function (g) {
+      asArray(g && g.inv).forEach(function (inv, i) {
+        b2bRows.push({ node: inv, where: { section: 'b2b', ctin: g && g.ctin, index: i, inum: inv && inv.inum, value: inv && inv.val } });
+      });
+    });
+    pushGroup('b2b', 'B2B invoice', function (w) { return w.inum ? normKeyPart(w.inum) : ''; }, b2bRows);
+    var b2clRows = [];
+    asArray(output.b2cl).forEach(function (g) {
+      asArray(g && g.inv).forEach(function (inv, i) {
+        b2clRows.push({ node: inv, where: { section: 'b2cl', ctin: g && g.pos, pos: g && g.pos, index: i, inum: inv && inv.inum, value: inv && inv.val } });
+      });
+    });
+    pushGroup('b2cl', 'B2C large invoice', function (w) { return w.inum ? normKeyPart(w.inum) : ''; }, b2clRows);
+    var expRows = [];
+    asArray(output.exp).forEach(function (g) {
+      asArray(g && g.inv).forEach(function (inv, i) {
+        expRows.push({ node: inv, where: { section: 'exp', exp_typ: g && g.exp_typ, index: i, inum: inv && inv.inum, value: inv && inv.val } });
+      });
+    });
+    pushGroup('exp', 'Export invoice', function (w) { return w.inum ? normKeyPart(w.inum) : ''; }, expRows);
+    var cdnrRows = [];
+    asArray(output.cdnr).forEach(function (g) {
+      asArray(g && g.nt).forEach(function (nt, i) {
+        cdnrRows.push({ node: nt, where: { section: 'cdnr', ctin: g && g.ctin, index: i, nt_num: nt && nt.nt_num, ntty: nt && nt.ntty, value: nt && nt.val } });
+      });
+    });
+    pushGroup('cdnr', 'Credit / debit note', function (w) { return w.nt_num ? normKeyPart(w.ntty) + '|' + normKeyPart(w.nt_num) : ''; }, cdnrRows);
+    pushGroup('cdnur', 'Unregistered credit / debit note', function (w) { return w.nt_num ? normKeyPart(w.typ) + '|' + normKeyPart(w.ntty) + '|' + normKeyPart(w.nt_num) : ''; },
+      asArray(output.cdnur).map(function (nt, i) {
+        return { node: nt, where: { section: 'cdnur', index: i, nt_num: nt && nt.nt_num, ntty: nt && nt.ntty, typ: nt && nt.typ, value: nt && nt.val } };
+      }));
+
+    groups.sort(function (a, b) { return String(a.key).localeCompare(String(b.key), undefined, { numeric: true }); });
+    return { enabled: true, groups: groups, count: groups.length };
+  }
+
+  function applyDuplicateRemovals(output, removals) {
+    var removed = [];
+    (removals || []).forEach(function (r) {
+      if (!r || !r.section) return;
+      var section = r.section;
+      // r.ctin identifies the row: for B2B/CDNR it is the group GSTIN, for
+      // B2CL it is the place of supply stored in the ctn slot by the UI.
+      var matches = function (node, group) {
+        if (!isPlainObject(node)) return false;
+        if (r.inum !== undefined && normKeyPart(node.inum) !== normKeyPart(r.inum)) return false;
+        if (r.nt_num !== undefined && normKeyPart(node.nt_num) !== normKeyPart(r.nt_num)) return false;
+        if (r.ntty !== undefined && r.ntty !== '' && normKeyPart(node.ntty) !== normKeyPart(r.ntty)) return false;
+        if (r.typ !== undefined && r.typ !== '' && normKeyPart(node.typ) !== normKeyPart(r.typ)) return false;
+        if (r.ctin !== undefined && r.ctin !== null && r.ctin !== '') {
+          var owner = group && (group.ctin !== undefined ? group.ctin : group.pos);
+          if (normKeyPart(owner || '') !== normKeyPart(r.ctin)) return false;
+        }
+        return true;
+      };
+      // Dropping a copy must not drop data only that copy carried: a field the
+      // survivor lacks is copied over first, exactly as an ordinary merge
+      // would complete it.
+      var dropFrom = function (rows, group) {
+        var victims = rows.filter(function (row) { return matches(row, group); });
+        if (!victims.length) return 0;
+        var survivors = rows.filter(function (row) { return !matches(row, group); });
+        victims.forEach(function (victim) {
+          survivors.forEach(function (survivor) { fillMissingFields(survivor, victim); });
+        });
+        var before = rows.length;
+        rows.length = 0;
+        Array.prototype.push.apply(rows, survivors);
+        return before - rows.length;
+      };
+      if (section === 'b2b' || section === 'b2cl' || section === 'exp') {
+        asArray(output[section]).forEach(function (group) {
+          if (!group || !Array.isArray(group.inv)) return;
+          removed.push(dropFrom(group.inv, group));
+        });
+      } else if (section === 'cdnr') {
+        asArray(output.cdnr).forEach(function (group) {
+          if (!group || !Array.isArray(group.nt)) return;
+          removed.push(dropFrom(group.nt, group));
+        });
+      } else if (section === 'cdnur') {
+        if (Array.isArray(output.cdnur)) {
+          var b = output.cdnur.length;
+          output.cdnur = output.cdnur.filter(function (nt) { return !matches(nt, null); });
+          removed.push(b - output.cdnur.length);
+        }
+      }
+    });
+    return removed.reduce(function (n, x) { return n + x; }, 0);
+  }
+
+  function applyEdits(output, edits) {
+    var applied = [];
+    var skipped = [];
+    (edits || []).forEach(function (e) {
+      if (!e || typeof e.path !== 'string') return;
+      var segs = e.path.replace(/^\$/, '').split('.').filter(function (x) { return x !== ''; });
+      var node = output;
+      var ok = true;
+      for (var i = 0; i < segs.length; i++) {
+        var seg = segs[i];
+        var m = /^(.*?)(?:\[(\d+)\])?$/.exec(seg);
+        var key = m[1];
+        var idx = m[2];
+        if (i === segs.length - 1) {
+          if (!isPlainObject(node) && !Array.isArray(node)) { ok = false; break; }
+          var parent = node;
+          if (idx !== undefined) {
+            // Only edit a value that exists; never grow the array.
+            var arr = parent[key];
+            var at = Number(idx);
+            if (!Array.isArray(arr) || at < 0 || at >= arr.length) { ok = false; break; }
+            arr[at] = e.value;
+          } else {
+            // Only edit an existing field. Inventing one would be dropped by
+            // the schema prune, leaving a "value updated" note for a value
+            // that never reaches the file.
+            if (!Object.prototype.hasOwnProperty.call(parent, key)) { ok = false; break; }
+            parent[key] = e.value;
+          }
+          break;
+        }
+        var next = node[key];
+        if (idx !== undefined) {
+          if (!Array.isArray(next)) { ok = false; break; }
+          next = next[Number(idx)];
+        }
+        if (next === undefined || next === null || typeof next !== 'object') { ok = false; break; }
+        node = next;
+      }
+      if (ok) applied.push(e); else skipped.push(e);
+    });
+    return { applied: applied, skipped: skipped };
+  }
+
+  function removeEmptySections(output) {
+    // Drop groups whose child array is now empty (e.g. the last invoice of a ctin).
+    ['b2b', 'b2ba', 'b2cl', 'b2cla', 'exp', 'expa', 'cdnr', 'cdnra'].forEach(function (key) {
+      if (!Array.isArray(output[key])) return;
+      var meta = SECTION_BY_KEY[key];
+      output[key] = output[key].filter(function (g) {
+        return !isPlainObject(g) || (Array.isArray(g[meta.childProp]) && g[meta.childProp].length > 0);
+      });
+    });
+    SECTIONS.forEach(function (meta) {
+      var v = output[meta.key];
+      if (v === undefined) return;
+      if (Array.isArray(v) && v.length === 0) delete output[meta.key];
+      else if (isPlainObject(v) && Object.keys(v).length === 0) delete output[meta.key];
+    });
+    if (output.hsn && isPlainObject(output.hsn)) {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (k) {
+        if (Array.isArray(output.hsn[k]) && !output.hsn[k].length) delete output.hsn[k];
+      });
+      if (!Object.keys(output.hsn).length) delete output.hsn;
+    }
+    if (output.doc_issue && Array.isArray(output.doc_issue.doc_det) && !output.doc_issue.doc_det.length) delete output.doc_issue;
+    if (output.nil && Array.isArray(output.nil.inv) && !output.nil.inv.length) delete output.nil;
+  }
+
+  // Flatten one section into editable cells. A cell is one scalar field of one
+  // row; the path is JSON-Pointer-like and is what applyEdits consumes.
+  function sectionCells(meta, value) {
+    var rows = [];
+    function walk(node, path, rowLabel, rowIndex) {
+      if (Array.isArray(node)) {
+        node.forEach(function (child, i) {
+          walk(child, path + '[' + i + ']', rowLabel, i);
+        });
+        return;
+      }
+      if (!isPlainObject(node)) return;
+      var scalars = Object.keys(node).filter(function (k) { return !isPlainObject(node[k]) && !Array.isArray(node[k]); });
+      if (scalars.length) {
+        rows.push({
+          section: meta.key,
+          path: path,
+          label: rowLabel,
+          index: rowIndex,
+          fields: scalars.map(function (k) { return { key: k, value: node[k], path: path + '.' + k }; })
+        });
+      }
+      Object.keys(node).forEach(function (k) {
+        var v = node[k];
+        if (!isPlainObject(v) && !Array.isArray(v)) return;
+        var lbl = rowLabel;
+        if (k === 'inv') lbl = 'Invoice';
+        else if (k === 'nt') lbl = 'Note';
+        else if (k === 'docs') lbl = 'Series';
+        else if (k === 'itms') lbl = 'Line';
+        walk(v, path + '.' + k, lbl, null);
+      });
+    }
+    walk(value, '$.' + meta.key, meta.short, null);
+    return rows;
   }
 
   function validateOutput(out) {
@@ -2609,6 +3200,7 @@
     options = options || {};
     var ctx = {
       strategy: options.strategy === 'first' ? 'first' : 'sum',
+      duplicatePolicy: options.duplicatePolicy === 'dedupe' ? 'dedupe' : 'sum',
       conflicts: [],
       conflictCount: 0,
       defaults: [],
@@ -2622,7 +3214,7 @@
     files.forEach(function (file, index) {
       var raw = file.json;
       if (typeof raw === 'string') {
-        try { raw = JSON.parse(raw); } catch (e) { raw = null; }
+        try { raw = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch (e) { raw = null; }
       }
       var norm = normaliseDocument(raw);
       var entry = {
@@ -2667,8 +3259,66 @@
     });
 
     var output = finaliseOutput(merged, identity, options, ctx);
+    // Snapshot before user resolutions so the duplicate list stays reversible.
+    var outputBeforeResolutions = JSON.parse(JSON.stringify(output));
+
+    var removedDuplicates = 0;
+    if (options.duplicateRemovals && options.duplicateRemovals.length) {
+      removedDuplicates = applyDuplicateRemovals(output, options.duplicateRemovals);
+      removeEmptySections(output);
+    }
+    // Resolutions chosen on one merge must still apply after the user changes
+    // a setting (which recomputes from scratch). The workflow layer passes the
+    // same edits and removals every time, so only a real change resets them.
+    var editResult = { applied: [], skipped: [] };
+    if (options.skipDuplicateRemovals) {
+      // used by callers that re-run checks without re-applying removals
+    }
+    if (options.edits && options.edits.length) {
+      editResult = applyEdits(output, options.edits);
+      removeEmptySections(output);
+      output = orderDocument(output);
+    }
     var outputText = JSON.stringify(output, null, 2);
     var validation = validateOutput(output);
+
+    var checks = defaultChecks(options);
+    checks.duplicatePolicy = ctx.duplicatePolicy;
+    var hsnCheck = checkHsn(checks, options, output);
+    var docCoverage = documentCoverage(checks, output);
+    var recon = reconciliation(checks, output);
+    var dupes = duplicateDocuments(checks, output);
+    var dupesFound = removedDuplicates ? duplicateDocuments(checks, outputBeforeResolutions) : dupes;
+    dupesFound.removed = removedDuplicates;
+    checks.reconciled = recon.groups.every(function (g) { return g.balanced || g.hsnMissing || g.ledger.taxable === 0; });
+
+    hsnCheck.invalid.forEach(function (h) {
+      validation.warnings.push({
+        severity: 'warning',
+        path: h.path,
+        keyword: 'hsn-length',
+        message: 'HSN/SAC "' + (h.code || '(blank)') + '" has ' + h.length + ' digit(s); ' + h.required +
+          ' digits are required because turnover is above ' + (h.required === 6 ? '5 crore' : '1.5 crore') + '.'
+      });
+    });
+    docCoverage.missing.forEach(function (m) {
+      validation.warnings.push({
+        severity: 'warning',
+        path: '$.doc_issue',
+        keyword: 'doc-coverage',
+        message: m.section + ': ' + m.reason
+      });
+    });
+    recon.groups.forEach(function (g) {
+      if (g.balanced || g.hsnMissing || g.ledger.taxable === 0) return;
+      validation.warnings.push({
+        severity: 'warning',
+        path: '$.hsn',
+        keyword: 'reconcile',
+        message: g.label + ': ledger taxable ' + formatINR(g.ledger.taxable) + ' vs HSN taxable ' +
+          formatINR(g.hsn.taxable) + ' (difference ' + (g.diff.taxable > 0 ? '+' : '') + formatINR(g.diff.taxable) + ').'
+      });
+    });
     if (outputText.length > 5 * 1024 * 1024) {
       validation.warnings.push({
         severity: 'warning',
@@ -2784,7 +3434,15 @@
           return { name: f.name, gstin: f.gstin, fp: f.fp, version: f.version };
         }),
         conflicts: identity.conflicts,
-        blocking: identity.blocking
+        blocking: identity.blocking,
+        overridden: {
+          // An override is any explicit choice when the files disagree (or none
+          // carry the identity); the chosen value is always recorded.
+          gstin: !!(options.gstin && (identity.gstinList.length > 1 || identity.gstinList.indexOf(options.gstin) === -1)),
+          fp: !!(options.fp && (identity.fpList.length > 1 || identity.fpList.indexOf(options.fp) === -1)),
+          chosen: { gstin: options.gstin || null, fp: options.fp || null },
+          chosenFrom: { gstin: identity.gstinList, fp: identity.fpList }
+        }
       },
       files: perFile.map(function (f) {
         return {
@@ -2806,6 +3464,19 @@
         };
       }),
       sections: sectionReports,
+      checks: {
+        settings: checks,
+        hsn: hsnCheck,
+        documents: docCoverage,
+        reconciliation: recon,
+        duplicates: dupesFound
+      },
+      edits: {
+        applied: editResult.applied.length,
+        skipped: editResult.skipped.length,
+        log: editResult.applied,
+        duplicatesRemoved: removedDuplicates
+      },
       output: {
         sections: outputSections,
         totals: outputTotals,
@@ -2845,8 +3516,14 @@
       }
     };
 
+    var checksClear = (!checks.hsn || hsnCheck.invalidCount === 0) &&
+      (!checks.documents || docCoverage.missing.length === 0) &&
+      (!checks.reconcile || checks.reconciled) &&
+      (!checks.duplicates || dupes.count === 0);
+
     return {
-      ok: validation.valid && !identity.blocking,
+      ok: validation.valid && !identity.blocking && checksClear,
+      checksClear: checksClear,
       blocking: identity.blocking,
       identity: report.identity,
       output: output,
@@ -2916,6 +3593,10 @@
     issueSummary: issueSummary,
     sectionRowCount: sectionRowCount,
     sectionTotals: sectionTotals,
-    inventorySection: inventorySection
+    inventorySection: inventorySection,
+    hsnRequiredLength: hsnRequiredLength,
+    applyEdits: applyEdits,
+    sectionCells: sectionCells,
+    version: APP_VERSION
   };
 });

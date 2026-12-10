@@ -15,11 +15,24 @@
   var state = {
     files: [],
     result: null,
-    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true },
+    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum' },
+    settings: { turnoverKnown: false, above5Cr: false, turnover: null, checks: { hsn: true, documents: true, reconcile: true, duplicates: true } },
+    overrides: {},
+    removals: [],
     tab: 'overview',
     section: null,
     busy: false
   };
+
+  function coreOptions() {
+    var o = Object.assign({}, state.options);
+    o.checks = Object.assign({}, state.settings.checks);
+    o.above5Cr = state.settings.above5Cr;
+    o.turnover = state.settings.turnoverKnown ? state.settings.turnover : null;
+    o.edits = Object.keys(state.overrides).map(function (p) { return { path: p, value: state.overrides[p] }; });
+    o.duplicateRemovals = state.removals.slice();
+    return o;
+  }
 
   var uidSeq = 0;
   function uid() { uidSeq += 1; return 'f' + uidSeq; }
@@ -150,7 +163,7 @@
     if (!usable.length) { state.result = null; return; }
     state.result = Core.mergeFiles(usable.map(function (f) {
       return { name: f.name, size: f.size, json: f.json };
-    }), state.options);
+    }), coreOptions());
 
     var sections = state.result.report.sections;
     if (!state.section || !sections.some(function (s) { return s.key === state.section; })) {
@@ -200,8 +213,18 @@
     if (rejected.length) showUploadError(rejected.join(' '));
     else showUploadError('');
 
+    if (state.files.length && state.files.every(function (f) { return f.isDemo; })) {
+      var replace = window.confirm('The demo set is loaded. Replace it with the files you selected?\n\nCancel keeps the demo and adds your files.');
+      if (replace) {
+        state.files = [];
+        state.result = null;
+      }
+    }
+
     if (!accepted.length) return;
 
+    var toastEl = $('#toast');
+    if (toastEl) toastEl.classList.remove('show');
     state.busy = true;
     renderAll();
 
@@ -221,7 +244,7 @@
         var text = item.text || '';
         if (!error) {
           try {
-            json = JSON.parse(text.replace(/^\uFEFF/, ''));
+            json = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
             if (json && typeof json === 'object' && !Array.isArray(json)) {
               if (json.gstr1 && typeof json.gstr1 === 'object' && json.gstr1.gstin) json = json.gstr1;
               else if (json.data && typeof json.data === 'object' && json.data.gstin) json = json.data;
@@ -237,7 +260,8 @@
           size: file.size,
           json: error ? null : json,
           text: text,
-          error: error
+          error: error,
+          isDemo: false
         });
       });
 
@@ -269,7 +293,8 @@
         size: text.length,
         json: JSON.parse(text),
         text: text,
-        error: null
+        error: null,
+        isDemo: true
       };
     });
     state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true };
@@ -413,6 +438,13 @@
     var conflicts = (identity.conflicts || []).filter(function (c) {
       return c.field === 'gstin' || c.field === 'fp';
     });
+    var overridden = identity.overridden || {};
+    if (overridden.gstin || overridden.fp) {
+      conflicts = conflicts.concat([{
+        message: 'Identity overridden by you' + (overridden.gstin ? ' (GSTIN)' : '') + (overridden.fp ? ' (period)' : '') +
+          '. Source values: ' + (overridden.chosenFrom.gstin || []).join(', ') + '. Recorded in the report.'
+      }]);
+    }
 
     el.innerHTML =
       '<div class="identity-title">' + icon('merge') + 'Return identity</div>' +
@@ -433,6 +465,11 @@
           '<option value="first"' + (state.options.strategy === 'first' ? ' selected' : '') + '>Keep first</option>' +
         '</select>' +
       '</div>' +
+      '<div class="field-inline settings-turnover">' +
+        '<label class="chk"><input type="checkbox" id="optTurnover"' + (state.settings.turnoverKnown ? ' checked' : '') + '> <span>Turnover known</span></label>' +
+        '<input class="input turnover" id="optTurnoverValue" type="number" min="0" step="1000" placeholder="e.g. 60000000" value="' + attr(state.settings.turnover || '') + '"' + (state.settings.turnoverKnown ? '' : ' disabled') + '>' +
+        '<label class="chk"><input type="checkbox" id="optAbove5Cr"' + (state.settings.above5Cr ? ' checked' : '') + '> <span>Above ₹5 Cr</span></label>' +
+      '</div>' +
       '<div class="identity-note ' + noteClass + '">' + icon(noteClass === 'ok' ? 'check' : 'alert') + esc(note) + '</div>' +
       (conflicts.length ? '<div class="identity-conflicts">' + conflicts.map(function (c) {
         return '<div class="conflict-line">' + icon('alert') + '<span>' + esc(c.message) + '</span></div>';
@@ -448,11 +485,12 @@
     var tabs = [
       { key: 'overview', label: 'Overview', icon: 'grid', count: report.files.length },
       { key: 'sections', label: 'Section explorer', icon: 'table', count: report.sections.length },
+      { key: 'checks', label: 'Checks', icon: 'scale', count: (report.checks.hsn.invalidCount || 0) + (report.checks.documents.missing ? report.checks.documents.missing.length : 0) + (report.checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing; }).length) + (report.checks.duplicates.count || 0) || null },
       { key: 'reconcile', label: 'Reconciliation', icon: 'merge', count: conflicts ? conflicts : null },
       { key: 'output', label: 'Merged output', icon: 'shield', count: errors ? errors : null }
     ];
     el.innerHTML = tabs.map(function (t) {
-      return '<button class="tab" role="tab" data-action="tab" data-tab="' + t.key + '" aria-selected="' + (state.tab === t.key) + '">' +
+      return '<button class="tab" role="tab" id="tab-' + t.key + '" aria-controls="tabContent" tabindex="' + (state.tab === t.key ? '0' : '-1') + '" data-action="tab" data-tab="' + t.key + '" aria-selected="' + (state.tab === t.key) + '">' +
         icon(t.icon) + esc(t.label) +
         (t.count !== null && t.count !== undefined ? '<span class="count">' + t.count + '</span>' : '') +
         '</button>';
@@ -468,6 +506,7 @@
     var el = $('#tabContent');
     if (!el) return;
     if (state.tab === 'sections') renderSections(result, el);
+    else if (state.tab === 'checks') renderChecks(result, el);
     else if (state.tab === 'reconcile') renderReconcile(result, el);
     else if (state.tab === 'output') renderOutput(result, el);
     else renderOverview(result, el);
@@ -595,7 +634,7 @@
         '<div class="file-head"><div class="file-ico" style="background:var(--rose-soft);color:var(--rose)">' + icon('alert') + '</div>' +
         '<div style="min-width:0;flex:1"><div class="file-name">' + esc(f.name) + '</div>' +
         '<div class="file-meta">' + esc(f.error) + '</div></div>' +
-        '<button class="file-remove" data-action="remove-file" data-id="' + f.id + '">' + icon('x') + '</button></div>' +
+        '<button class="file-remove" data-action="remove-file" data-id="' + f.id + '" aria-label="Remove ' + attr(f.name) + '" title="Remove">' + icon('x') + '</button></div>' +
         '<div style="margin-top:10px">' + statusPill('err', 'Not merged') + '</div></article>';
     });
 
@@ -696,7 +735,7 @@
     state.section = active.key;
 
     var list = rows.map(function (s) {
-      return '<button class="section-item' + (s.key === active.key ? ' active' : '') + '" data-action="section" data-key="' + attr(s.key) + '">' +
+      return '<button class="section-item' + (s.key === active.key ? ' active' : '') + '" aria-pressed="' + (s.key === active.key) + '" title="' + attr(s.label) + '" data-action="section" data-key="' + attr(s.key) + '">' +
         '<span class="code">' + esc(s.short) + '</span>' +
         '<span class="name">' + esc(s.label) + '</span>' +
         '<span class="n">' + (s.merged ? s.merged.rows : 0) + '</span>' +
@@ -928,6 +967,217 @@
   // Merged output
   // ---------------------------------------------------------------------------
 
+
+  // ---------------------------------------------------------------------------
+  // Checks & reconciliation
+  // ---------------------------------------------------------------------------
+
+  function parseCellValue(raw, original) {
+    if (typeof original === 'number') {
+      var n = Number(String(raw).replace(/,/g, ''));
+      return isFinite(n) ? n : raw;
+    }
+    if (typeof original === 'boolean') return raw === 'true';
+    return raw;
+  }
+
+  function applyEditInput(input) {
+    var path = input.getAttribute('data-edit');
+    var original = input.getAttribute('data-original');
+    if (path === null) return;
+    var value = parseCellValue(input.value, input.getAttribute('data-type') === 'number' ? 0 : original);
+    if (input.value === original) delete state.overrides[path];
+    else state.overrides[path] = value;
+    compute();
+    renderAll();
+    toast(input.value === original ? 'Edit reverted' : 'Value updated');
+  }
+
+  function keepDuplicate(input) {
+    var info = {
+      section: input.getAttribute('data-section'),
+      inum: input.getAttribute('data-inum') || undefined,
+      nt_num: input.getAttribute('data-nt-num') || undefined,
+      ntty: input.getAttribute('data-ntty') || undefined,
+      typ: input.getAttribute('data-typ') || undefined,
+      ctin: input.getAttribute('data-ctin') || undefined
+    };
+    if (input.checked) {
+      state.removals.push(info);
+    } else {
+      state.removals = state.removals.filter(function (r) {
+        return !(r.section === info.section && r.inum === info.inum && r.nt_num === info.nt_num && r.ctin === info.ctin && r.ntty === info.ntty && r.typ === info.typ);
+      });
+    }
+    compute();
+    renderAll();
+    toast(input.checked ? 'Duplicate removed — other copy kept' : 'Duplicate restored');
+  }
+
+  function checkSummary(report) {
+    var c = report.checks;
+    var items = 0;
+    if (c.hsn.enabled && c.hsn.invalidCount) items += c.hsn.invalidCount;
+    if (c.documents.enabled) items += c.documents.missing.length;
+    if (c.reconciliation.enabled) items += c.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing; }).length;
+    if (c.duplicates.enabled) items += c.duplicates.count;
+    return items;
+  }
+
+  function editCell(row, field) {
+    var isNum = typeof field.value === 'number';
+    var overridden = Object.prototype.hasOwnProperty.call(state.overrides, field.path);
+    var shown = overridden ? state.overrides[field.path] : field.value;
+    return '<input class="cell-input' + (overridden ? ' is-edited' : '') + '" data-edit="' + attr(field.path) + '" ' +
+      'data-original="' + attr(field.value) + '" data-type="' + (isNum ? 'number' : 'text') + '" ' +
+      'inputmode="' + (isNum ? 'decimal' : 'text') + '" value="' + attr(shown) + '" ' +
+      (isNum ? 'class="cell-input num' + (overridden ? ' is-edited' : '') + '"' : '') + ' title="Edit ' + attr(field.path) + '">';
+  }
+
+  function renderEditable(meta, value, extraSummary) {
+    var cells = Core.sectionCells(meta, value);
+    var MAX = 300;
+    var shown = cells.slice(0, MAX);
+    var editedCount = Object.keys(state.overrides).filter(function (p) { return p.indexOf('$.' + meta.key) === 0; }).length;
+    var body = shown.map(function (row) {
+      return '<tr>' +
+        '<td class="mono" style="white-space:nowrap">' + esc(row.label) + (row.index !== null ? ' ' + (row.index + 1) : '') + '</td>' +
+        row.fields.map(function (f) { return '<td>' + editCell(row, f) + '</td>'; }).join('') +
+        '</tr>';
+    }).join('');
+    return '<div class="panel-head" style="margin-top:18px"><div><h2>Edit ' + esc(meta.label) + '</h2>' +
+      '<p>Every field is editable. Changes are re-validated immediately; the JSON path is in the tooltip.</p></div>' +
+      '<div class="panel-actions">' + (editedCount ? '<span class="status info">' + editedCount + ' edited</span>' +
+        '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>' : '') + '</div></div>' +
+      '<div class="scroll-hint">' + icon('arrow') + 'Scroll the table sideways for more fields</div>' +
+      '<div class="table-wrap edit-wrap"><table class="edit-table">' +
+      '<thead><tr><th>Row</th>' + (shown[0] ? shown[0].fields.map(function (f) { return '<th>' + esc(f.key) + '</th>'; }).join('') : '') + '</tr></thead>' +
+      '<tbody>' + (body || '<tr><td class="empty-state">No editable rows.</td></tr>') + '</tbody></table></div>' +
+      (cells.length > MAX ? '<p class="faint" style="font-size:11px;margin-top:6px">Showing the first ' + MAX + ' of ' + cells.length + ' rows. Edit the rest in the JSON, or split the file.</p>' : '');
+  }
+
+  function renderChecks(result, el) {
+    var report = result.report;
+    var c = report.checks;
+    var settings = state.settings;
+    var out = state.result.output;
+
+    var checkToggle = function (key) {
+      return '<label class="chk"><input type="checkbox" data-check="' + key + '"' + (settings.checks[key] ? ' checked' : '') + '> <span>' + key + '</span></label>';
+    };
+
+    var settingsCard = '<div class="check-card">' +
+      '<h3>' + icon('scale') + 'Check settings</h3>' +
+      '<p class="sub">Every check can be switched off. Nothing is blocked without you seeing why.</p>' +
+      '<div class="check-settings">' +
+        '<label class="chk"><input type="checkbox" id="optTurnover"' + (settings.turnoverKnown ? ' checked' : '') + '> <span>Turnover known</span></label>' +
+        '<input class="input turnover" id="optTurnoverValue" type="number" min="0" step="1000" placeholder="Annual turnover in ₹" value="' + attr(settings.turnover || '') + '"' + (settings.turnoverKnown ? '' : ' disabled') + '>' +
+        '<label class="chk"><input type="checkbox" id="optAbove5Cr"' + (settings.above5Cr ? ' checked' : '') + '> <span>Above ₹5 Cr</span></label>' +
+      '</div>' +
+      '<div class="check-settings">' + checkToggle('hsn') + checkToggle('documents') + checkToggle('reconcile') + checkToggle('duplicates') + '</div>' +
+      '<div class="check-settings">' +
+        '<label class="chk"><input type="checkbox" id="optDupDedupe"' + (state.options.duplicatePolicy === 'dedupe' ? ' checked' : '') + '> <span>Identical summary rows are copies (dedupe &amp; sum)</span></label>' +
+      '</div>' +
+      '<p class="faint" style="font-size:11px;margin-top:8px">HSN length: ' + (settings.above5Cr ? '6 digits (turnover above ₹5 crore)' : (settings.turnoverKnown && settings.turnover ? (Number(settings.turnover) > 15000000 ? '4 digits (turnover above ₹1.5 crore)' : 'no minimum (turnover up to ₹1.5 crore)') : 'not checked until turnover is known')) + '.</p>' +
+      '</div>';
+
+    // ---- HSN length ----
+    var hsn = c.hsn;
+    var hsnRows = '';
+    if (hsn.enabled && hsn.requiredLength && hsn.invalidCount) {
+      var seenHsn = {};
+      hsn.invalid.forEach(function (h) {
+        var key = h.code + '|' + h.required;
+        var first = !seenHsn[key];
+        seenHsn[key] = true;
+        hsnRows += '<tr><td class="mono">' + esc(h.code || '(blank)') + '</td>' +
+          '<td class="num" style="color:' + (h.length < h.required ? 'var(--rose)' : 'var(--amber)') + '">' + h.length + ' of ' + h.required + '</td>' +
+          '<td>' + (first ? editCell({}, { path: h.path, value: h.code }) : '') + '</td></tr>';
+      });
+    }
+    var hsnCard = '<div class="check-card' + (hsn.enabled && hsn.requiredLength && hsn.invalidCount ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('code') + 'HSN / SAC length ' + (hsn.enabled ? statusPill('neutral', hsn.requiredLength ? hsn.requiredLength + ' digits' : 'off') : statusPill('neutral', 'disabled')) + '</h3>' +
+      '<p class="sub">' + (hsn.requiredLength ? hsn.scanned + ' HSN rows scanned; ' + hsn.invalidCount + ' need attention.' : 'Supply the annual turnover above to know the statutory HSN length.') + '</p>' +
+      (hsnRows ? '<div class="table-wrap mini"><table><thead><tr><th>HSN / SAC</th><th class="num">Length</th><th>Correct and re-check</th></tr></thead><tbody>' + hsnRows + '</tbody></table></div>' : '') +
+      '</div>';
+
+    // ---- Document coverage ----
+    var docs = c.documents;
+    var docsRows = (docs.rows || []).map(function (r) {
+      return '<tr><td>' + esc(r.section) + '</td><td>' + (r.covered ? statusPill('ok', 'covered') : statusPill('warn', 'missing')) + '</td>' +
+        '<td class="mono" style="font-size:10.5px">' + r.docNumbers.map(function (n) { return 'doc_num ' + n; }).join(', ') + '</td></tr>';
+    }).join('');
+    var docsCard = '<div class="check-card' + (docs.missing.length ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('file') + 'Document summary (Table 13)</h3>' +
+      '<p class="sub">' + (docs.enabled ? (docs.missing.length ? docs.missing.length + ' section(s) have sales or notes but no document range.' : 'Every section with documents has a matching Table 13 range.') : 'Disabled.') + '</p>' +
+      (docsRows ? '<div class="table-wrap mini"><table><thead><tr><th>Section</th><th>Status</th><th>Expected doc_num</th></tr></thead><tbody>' + docsRows + '</tbody></table></div>' : '') +
+      '</div>';
+
+    // ---- Reconciliation ----
+    var recon = c.reconciliation;
+    var reconRows = recon.groups.map(function (g) {
+      var ok = g.balanced || g.ledger.taxable === 0;
+      var status = g.balanced ? statusPill('ok', 'balanced') : g.hsnMissing ? statusPill('info', 'no HSN rows in any file') : g.ledger.taxable === 0 ? statusPill('ok', 'nothing to tie') : statusPill('warn', 'mismatch');
+      return '<tr><td><b>' + esc(g.label) + '</b><div class="faint" style="font-size:10.5px">' + esc(g.detail) + '</div></td>' +
+        '<td class="num">' + money(g.ledger.taxable) + '</td>' +
+        '<td class="num">' + (g.hsnPresent ? money(g.hsn.taxable) : '<span class="faint">no HSN rows</span>') + '</td>' +
+        '<td class="num" style="color:' + (ok ? 'var(--green)' : 'var(--rose)') + '">' + (g.diff.taxable > 0 ? '+' : '') + money(g.diff.taxable) + '</td>' +
+        '<td>' + status + '</td></tr>';
+    }).join('');
+    var reconCard = '<div class="check-card full' + (recon.groups.some(function (g) { return !g.balanced && !g.hsnMissing && g.ledger.taxable !== 0; }) ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('merge') + 'Ledger vs HSN reconciliation</h3>' +
+      '<p class="sub">' + (recon.enabled ? 'Taxable value in the ledger tables must tie to the HSN/SAC summary. Tax heads are shown in the Reconciliation tab, where IGST and CGST/SGST splits may legitimately differ.' : 'Disabled.') + '</p>' +
+      (reconRows ? '<div class="table-wrap mini"><table><thead><tr><th>Pair</th><th class="num">Ledger</th><th class="num">HSN</th><th class="num">Difference</th><th></th></tr></thead><tbody>' + reconRows + '</tbody></table></div>' : '') +
+      '</div>';
+
+    // ---- Duplicates ----
+    var dups = c.duplicates;
+    var dupRows = '';
+    dups.groups.forEach(function (g) {
+      g.entries.forEach(function (e) {
+        var kept = state.removals.some(function (r) {
+          return r.section === e.section && r.inum === e.inum && r.nt_num === e.nt_num && r.ctin === e.ctin && r.ntty === e.ntty && r.typ === e.typ;
+        });
+        dupRows += '<tr class="' + (kept ? 'row-removed' : '') + '"><td>' + esc(g.label) + '</td>' +
+          '<td class="mono">' + esc(g.key) + '</td>' +
+          '<td>' + esc(e.ctin || e.pos || '') + '</td>' +
+          '<td class="num">' + money(e.value || 0) + '</td>' +
+          '<td><label class="chk"><input type="checkbox" data-dup-keep="1" data-section="' + attr(e.section) + '" data-inum="' + attr(e.inum || '') + '" data-nt-num="' + attr(e.nt_num || '') + '" data-ntty="' + attr(e.ntty || '') + '" data-typ="' + attr(e.typ || '') + '" data-ctin="' + attr(e.ctin || '') + '"' + (kept ? ' checked' : '') + '> <span>Remove this one</span></label></td></tr>';
+      });
+    });
+    var dupCard = '<div class="check-card full' + (dups.count ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('copy') + 'Duplicate document numbers</h3>' +
+      '<p class="sub">' + (dups.enabled ? (dups.count ? dups.count + ' number(s) used by more than one document. Keep the copy you trust and remove the others, or keep both and ignore the warning.' : 'No document number is reused.') : 'Disabled.') + '</p>' +
+      (dupRows ? '<div class="table-wrap mini"><table><thead><tr><th>Type</th><th>Number</th><th>Recipient / POS</th><th class="num">Value</th><th>Resolve</th></tr></thead><tbody>' + dupRows + '</tbody></table></div>' : '') +
+      '</div>';
+
+    var cards = '<div class="check-grid">' + settingsCard + hsnCard + docsCard + reconCard + dupCard + '</div>';
+
+    var editSection = state.section && SECTION_BY_KEY[state.section] && out[state.section] !== undefined
+      ? SECTION_BY_KEY[state.section] : null;
+    if (!editSection) {
+      var firstWithData = Object.keys(out).filter(function (k) { return SECTION_BY_KEY[k]; })[0];
+      editSection = firstWithData ? SECTION_BY_KEY[firstWithData] : null;
+    }
+    var editPanel = '';
+    if (editSection) {
+      var switcher = report.sections.map(function (sr) {
+        return '<button class="mini-tab' + (sr.key === editSection.key ? ' active' : '') + '" data-action="section" data-key="' + attr(sr.key) + '">' + esc(sr.short) + '</button>';
+      }).join('');
+      editPanel = '<div class="edit-switch">' + switcher + '</div>' + renderEditable(editSection, out[editSection.key]);
+    }
+
+    var items = checkSummary(report);
+    el.innerHTML =
+      '<div class="panel-head"><div><h2>Checks &amp; reconciliation</h2>' +
+        '<p>' + (items ? items + ' item(s) need attention. Every finding can be fixed here or switched off.' : 'All enabled checks pass.') + '</p></div>' +
+        '<div class="panel-actions">' +
+          '<button class="btn btn-secondary btn-sm" data-action="toggle-all-checks" data-on="0">' + icon('x') + 'Disable all checks</button>' +
+          '<button class="btn btn-ghost btn-sm" data-action="toggle-all-checks" data-on="1">' + icon('check') + 'Enable all</button>' +
+        '</div></div>' +
+      cards + editPanel;
+  }
+
   function renderOutput(result, el) {
     var report = result.report;
     var v = report.output.validation;
@@ -1010,6 +1260,12 @@
       '<td class="num">' + money(out.cess) + '</td>' +
       '</tr>';
 
+    var checks = report.checks;
+    var checkItems = 0;
+    if (checks.hsn.enabled) checkItems += checks.hsn.invalidCount || 0;
+    if (checks.documents.enabled) checkItems += (checks.documents.missing || []).length;
+    if (checks.reconciliation.enabled) checkItems += checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing && g.ledger.taxable !== 0; }).length;
+    if (checks.duplicates.enabled) checkItems += checks.duplicates.count || 0;
     var canDownload = !blocking && !v.errorCount;
     var hsnSection = report.sections.filter(function (s) { return s.key === 'hsn'; })[0];
     var docSection = report.sections.filter(function (s) { return s.key === 'doc_issue'; })[0];
@@ -1063,7 +1319,10 @@
       '<div class="panel-head"><div><h2>Merged return</h2><p>One conforming file, ready for the GST portal.</p></div></div>' +
       '<div class="validation-banner ' + bannerClass + '">' +
         '<div class="vb-ico">' + icon(bannerIcon) + '</div>' +
-        '<div class="vb-body"><h3>' + esc(bannerTitle) + '</h3><p>' + esc(bannerText) + '</p>' + identityLine + '</div>' +
+        '<div class="vb-body"><h3>' + esc(bannerTitle) + '</h3><p>' + esc(bannerText) + '</p>' + identityLine +
+        (checkItems ? '<p style="margin-top:6px"><a href="#workspace" class="link-btn" data-action="tab" data-tab="checks">' + icon('scale') +
+          ' ' + checkItems + ' reconciliation ' + plural(checkItems, 'item') + ' still need attention — open Checks</a></p>' : '') +
+        '</div>' +
       '</div>' +
       totalCards +
       (errorList || warningList ? '<div class="recon-grid" style="grid-template-columns:1fr;margin-bottom:14px">' + errorList + warningList + '</div>' : '') +
@@ -1357,11 +1616,24 @@
         downloadReportJson();
       } else if (action === 'download-report-md') {
         downloadReportMd();
+      } else if (action === 'reset-edits') {
+        state.overrides = {};
+        state.removals = [];
+        compute(); renderAll();
+        toast('Edits cleared');
+      } else if (action === 'toggle-all-checks') {
+        var on = actionEl.getAttribute('data-on') === '1';
+        state.settings.checks = { hsn: on, documents: on, reconcile: on, duplicates: on };
+        compute(); renderAll();
       }
     });
 
     document.addEventListener('change', function (e) {
       var id = e.target.id;
+      if (e.target.hasAttribute('data-dup-keep')) {
+        keepDuplicate(e.target);
+        return;
+      }
       if (id === 'identityGstin') {
         state.options.gstin = e.target.value.trim().toUpperCase();
         compute(); renderAll();
@@ -1377,11 +1649,46 @@
       } else if (id === 'optStrict') {
         state.options.strict = !!e.target.checked;
         compute(); renderAll();
+      } else if (id === 'optTurnover') {
+        state.settings.turnoverKnown = !!e.target.checked;
+        if (!state.settings.turnoverKnown) state.settings.above5Cr = false;
+        compute(); renderAll();
+      } else if (id === 'optTurnoverValue') {
+        var tv = Number(e.target.value);
+        state.settings.turnover = isFinite(tv) && tv > 0 ? tv : null;
+        compute(); renderAll();
+      } else if (id === 'optAbove5Cr') {
+        state.settings.above5Cr = !!e.target.checked;
+        compute(); renderAll();
+      } else if (id === 'optDupDedupe') {
+        state.options.duplicatePolicy = e.target.checked ? 'dedupe' : 'sum';
+        compute(); renderAll();
+      } else if (e.target.getAttribute('data-check')) {
+        var ck = e.target.getAttribute('data-check');
+        state.settings.checks[ck] = !!e.target.checked;
+        compute(); renderAll();
+      } else if (e.target.hasAttribute('data-edit')) {
+        applyEditInput(e.target);
       }
     });
 
     document.addEventListener('keydown', function (e) {
       var id = e.target.id;
+      var tabsEl = $('#tabs');
+      if (tabsEl && tabsEl.contains(e.target) && /^(ArrowRight|ArrowLeft|Home|End)$/.test(e.key)) {
+        var tabButtons = Array.prototype.slice.call(tabsEl.querySelectorAll('[role="tab"]'));
+        var current = tabButtons.indexOf(e.target);
+        if (current !== -1) {
+          e.preventDefault();
+          var next = e.key === 'ArrowRight' ? (current + 1) % tabButtons.length :
+            e.key === 'ArrowLeft' ? (current - 1 + tabButtons.length) % tabButtons.length :
+              e.key === 'Home' ? 0 : tabButtons.length - 1;
+          state.tab = tabButtons[next].getAttribute('data-tab');
+          renderAll();
+          var focusEl = document.getElementById('tab-' + state.tab);
+          if (focusEl) focusEl.focus();
+        }
+      }
       if ((id === 'identityGstin' || id === 'identityFp' || id === 'identityVersion') && e.key === 'Enter') {
         e.preventDefault();
         e.target.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1406,6 +1713,9 @@
   // ---------------------------------------------------------------------------
   // Start
   // ---------------------------------------------------------------------------
+
+  var footerVersion = document.getElementById('footerVersion');
+  if (footerVersion && Core.version) footerVersion.textContent = 'v' + Core.version;
 
   initTheme();
   bindEvents();

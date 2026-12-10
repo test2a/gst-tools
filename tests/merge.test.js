@@ -9,6 +9,7 @@ var C = require('../js/gstr1-core.js');
 var GSTIN = '27ZZZZZ9999Z1Z8';
 var CTIN = '29YYYYY8888Y1ZJ';
 var CTIN2 = '07XXXXX7777X1Z4';
+var OTHER = '27VVVVV2222V1ZE';
 
 function item(num, rt, txval, iamt, camt, samt, csamt) {
   return { num: num, itm_det: { rt: rt, txval: txval, iamt: iamt || 0, camt: camt || 0, samt: samt || 0, csamt: csamt || 0 } };
@@ -196,7 +197,7 @@ test('preserves amendments as a separate table', function () {
 
 test('flags different GSTINs and blocks the download', function () {
   var other = fileC();
-  other.gstin = '29WWWWW6666W1ZD';
+  other.gstin = OTHER;
   var r = C.mergeFiles([
     { name: 'a.json', json: fileA() },
     { name: 'c.json', json: other }
@@ -208,7 +209,7 @@ test('flags different GSTINs and blocks the download', function () {
 
 test('allows an explicit GSTIN override when files disagree', function () {
   var other = fileC();
-  other.gstin = '29WWWWW6666W1ZD';
+  other.gstin = OTHER;
   var r = C.mergeFiles([
     { name: 'a.json', json: fileA() },
     { name: 'c.json', json: other }
@@ -380,6 +381,110 @@ test('completes a missing HSN UQC from another file', function () {
   assert.strictEqual(r.output.hsn.hsn_b2b.length, 1);
   assert.strictEqual(r.output.hsn.hsn_b2b[0].uqc, 'OTH');
   assert.strictEqual(r.output.hsn.hsn_b2b[0].txval, 3000);
+});
+
+test('three summary rows on one key are all added (no running-total collision)', function () {
+  function b2cs(v) {
+    return base({ b2cs: [{ sply_ty: 'INTRA', pos: '27', typ: 'OE', rt: 18, txval: v, camt: v * 0.09, samt: v * 0.09 }] });
+  }
+  var r = C.mergeFiles([
+    { name: 'a.json', json: b2cs(100) },
+    { name: 'b.json', json: b2cs(200) },
+    { name: 'c.json', json: b2cs(400) },
+    { name: 'd.json', json: b2cs(1000) }
+  ], {});
+  assert.strictEqual(r.output.b2cs.length, 1);
+  assert.strictEqual(r.output.b2cs[0].txval, 1700);
+});
+
+test('adds cancellations across disjoint document ranges', function () {
+  function doc(from, to, totnum, cancel) {
+    return base({ doc_issue: { doc_det: [{ doc_num: 1, docs: [{ num: 1, from: from, to: to, totnum: totnum, cancel: cancel, net_issue: totnum - cancel }] }] } });
+  }
+  var r = C.mergeFiles([
+    { name: 'a.json', json: doc('INV-001', 'INV-005', 5, 2) },
+    { name: 'b.json', json: doc('INV-006', 'INV-010', 5, 3) }
+  ], {});
+  var row = r.output.doc_issue.doc_det[0].docs[0];
+  assert.strictEqual(row.from, 'INV-001');
+  assert.strictEqual(row.to, 'INV-010');
+  assert.strictEqual(row.totnum, 10);
+  assert.strictEqual(row.cancel, 5);
+  assert.strictEqual(row.net_issue, 5);
+});
+
+test('accepts a core string with a BOM', function () {
+  var r = C.mergeFiles([{ name: 'bom.json', json: '\uFEFF' + JSON.stringify(fileA()) }], {});
+  assert.ok(r.validation.valid);
+  assert.strictEqual(r.output.gstin, GSTIN);
+});
+
+test('flags HSN codes shorter than the turnover-implied length', function () {
+  var f = fileA();
+  f.hsn.hsn_b2b[0].hsn_sc = '9983';
+  f.hsn.hsn_b2c = [{ hsn_sc: '99', num: 1, desc: 'svc', uqc: 'OTH', qty: 0, rt: 18, txval: 100, camt: 9, samt: 9 }];
+  var r = C.mergeFiles([{ name: 'a.json', json: f }], { turnover: 60000000 });
+  assert.strictEqual(r.report.checks.hsn.requiredLength, 6);
+  assert.ok(r.report.checks.hsn.invalidCount >= 1);
+  assert.ok(!r.checksClear);
+  // Bypassing the HSN check must leave no HSN findings, even though this file
+  // legitimately fails the ledger and document checks too.
+  var off = C.mergeFiles([{ name: 'a.json', json: f }], { turnover: 60000000, checks: { hsn: false } });
+  assert.strictEqual(off.report.checks.hsn.enabled, false);
+  assert.strictEqual(off.report.checks.hsn.invalidCount, 0);
+});
+
+test('flags documents without a Table 13 range', function () {
+  var f = fileA();
+  var r = C.mergeFiles([{ name: 'a.json', json: f }], {});
+  var missing = r.report.checks.documents.missing.map(function (m) { return m.kind; });
+  assert.ok(missing.indexOf('cdnr') !== -1, 'credit note without doc range must be flagged');
+});
+
+test('reconciles ledger against the HSN summary by taxable value', function () {
+  var a = base({ b2b: [{ ctin: CTIN, inv: [{ inum: 'R-1', idt: '05-04-2026', val: 1180, pos: '29', rchrg: 'N', inv_typ: 'R', itms: [item(1, 18, 1000, 180)] }] }],
+    hsn: { hsn_b2b: [{ hsn_sc: '998314', num: 1, desc: 'svc', uqc: 'OTH', qty: 0, rt: 18, txval: 1000, iamt: 180 }] } });
+  var ok = C.mergeFiles([{ name: 'a.json', json: a }], {});
+  assert.ok(ok.report.checks.reconciliation.groups.filter(function (g) { return g.id === 'registered'; })[0].balanced);
+
+  var b = base({ b2b: [{ ctin: CTIN, inv: [{ inum: 'R-2', idt: '05-04-2026', val: 1180, pos: '29', rchrg: 'N', inv_typ: 'R', itms: [item(1, 18, 1000, 180)] }] }],
+    hsn: { hsn_b2b: [{ hsn_sc: '998314', num: 1, desc: 'svc', uqc: 'OTH', qty: 0, rt: 18, txval: 800, iamt: 144 }] } });
+  var bad = C.mergeFiles([{ name: 'b.json', json: b }], {});
+  var g = bad.report.checks.reconciliation.groups.filter(function (x) { return x.id === 'registered'; })[0];
+  assert.ok(!g.balanced);
+  assert.strictEqual(g.diff.taxable, -200);
+});
+
+test('lists duplicate document numbers and removes the copy the user picks', function () {
+  var a = base({ b2b: [{ ctin: CTIN, inv: [{ inum: 'DUP-1', idt: '05-04-2026', val: 1180, pos: '29', rchrg: 'N', inv_typ: 'R', itms: [item(1, 18, 1000, 180)] }] }] });
+  var b = base({ b2b: [{ ctin: CTIN2, inv: [{ inum: 'DUP-1', idt: '05-04-2026', val: 590, pos: '07', rchrg: 'N', inv_typ: 'R', itms: [item(1, 18, 500, 90)] }] }] });
+  var r = C.mergeFiles([{ name: 'a.json', json: a }, { name: 'b.json', json: b }], {});
+  assert.strictEqual(r.report.checks.duplicates.count, 1);
+  var kept = r.output.b2b.map(function (g) { return g.ctin; });
+  var toRemove = kept[0];
+  var r2 = C.mergeFiles([{ name: 'a.json', json: a }, { name: 'b.json', json: b }],
+    { duplicateRemovals: [{ section: 'b2b', inum: 'DUP-1', ctin: toRemove }] });
+  assert.strictEqual(r2.report.checks.duplicates.removed, 1);
+  assert.strictEqual(r2.output.b2b.length, 1);
+  assert.strictEqual(r2.report.edits.duplicatesRemoved, 1);
+  assert.strictEqual(r2.output.b2b.length, 1);
+  assert.ok(r2.validation.valid);
+});
+
+test('applies user edits and re-validates', function () {
+  var f = fileA();
+  var r = C.mergeFiles([{ name: 'a.json', json: f }],
+    { edits: [{ path: '$.b2b[0].inv[0].inum', value: 'EDITED-1' }] });
+  assert.strictEqual(r.output.b2b[0].inv[0].inum, 'EDITED-1');
+  assert.strictEqual(r.report.edits.applied, 1);
+});
+
+test('records a user-overridden identity in the report', function () {
+  var other = fileC();
+  other.gstin = OTHER;
+  var r = C.mergeFiles([{ name: 'a.json', json: fileA() }, { name: 'c.json', json: other }], { gstin: GSTIN, fp: '042026' });
+  assert.ok(r.report.identity.overridden.gstin);
+  assert.strictEqual(r.report.identity.overridden.chosen.gstin, GSTIN);
 });
 
 var failed = 0;

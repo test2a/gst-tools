@@ -1109,6 +1109,8 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
 }
 
 .matrix thead th:first-child { background: var(--card-soft); z-index: 3; }
+.matrix th:last-child, .matrix td:last-child { position: sticky; right: 0; background: var(--card); }
+.matrix thead th:last-child { background: var(--card-soft); }
 .matrix tbody tr:hover td:first-child { background: var(--card); }
 
 /* --------------------------------------------------------------------------
@@ -1764,6 +1766,7 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
 .footer-inner .spacer { margin-left: auto; }
 .footer-links { display: flex; gap: 14px; flex-wrap: wrap; }
 .footer-links a { color: var(--muted); }
+.footer-version { color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
 
 .privacy-note {
   display: inline-flex;
@@ -1838,6 +1841,31 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
   .panel-head { flex-direction: column; align-items: flex-start; }
 }
 
+@media (max-width: 760px) {
+  .identity-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: end;
+  }
+  .identity-title, .identity-conflicts, .settings-turnover { grid-column: 1 / -1; }
+  .identity-bar .field-inline { flex: 1 1 auto; }
+  .input.gstin, .input.fp, .input.version, .identity-bar .field-inline select { width: 100%; }
+  .identity-note { margin-left: 0; grid-column: 1 / -1; }
+  .stat-foot { white-space: normal; }
+  .toast { bottom: calc(26px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 760px) {
+  .identity-bar { overflow: hidden; }
+  .identity-bar .field-inline { min-width: 0; }
+  .identity-bar .field-inline label { flex-shrink: 0; }
+  .identity-bar .field-inline > .input,
+  .identity-bar .field-inline > select { min-width: 0; width: 100%; }
+  .identity-bar .settings-turnover { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
+  .identity-bar .settings-turnover .input.turnover { width: 100%; }
+  .toast { bottom: auto; top: 76px; }
+}
+
 @media (max-width: 520px) {
   .summary-bar { grid-template-columns: 1fr 1fr; }
   .stat-value { font-size: 18px; }
@@ -1846,7 +1874,7 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
   .header-inner { height: 60px; }
   .hero-badges .pill:nth-child(3) { display: none; }
   .download-bar .db-text { flex-basis: 100%; }
-  .identity-bar .field-inline { flex: 1 1 100%; }
+
   .input.gstin { flex: 1; width: auto; }
   .btn { padding: 0 13px; }
   .field-type { display: none; }
@@ -1870,4 +1898,122 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
   .workspace { padding: 0; }
   .panel { break-inside: avoid; }
   .code-block { max-height: none; }
+}
+
+/* --------------------------------------------------------------------------
+   Checks & reconciliation, inline editing
+   -------------------------------------------------------------------------- */
+
+.chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 7px;
+  user-select: none;
+}
+
+.chk:hover { background: var(--card-soft); }
+.chk input { width: 14px; height: 14px; accent-color: var(--brand); cursor: pointer; }
+
+.settings-turnover { flex-wrap: wrap; gap: 6px; }
+.input.turnover { width: 120px; font-size: 11.5px; }
+
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.check-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  padding: 14px 15px;
+  min-width: 0;
+}
+
+.check-card.full { grid-column: 1 / -1; }
+.check-card.has-issue { border-color: color-mix(in srgb, var(--amber) 40%, var(--line)); }
+.check-card h3 { font-size: 13px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.check-card h3 svg { width: 15px; height: 15px; color: var(--brand); }
+.check-card .sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.check-settings { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.table-wrap.mini { margin-top: 10px; border-radius: 8px; }
+.table-wrap.mini table { font-size: 11.5px; }
+.table-wrap.mini thead th { padding: 6px 9px; }
+.table-wrap.mini tbody td { padding: 6px 9px; }
+
+.scroll-hint {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+.scroll-hint svg { width: 12px; height: 12px; }
+
+.edit-switch {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mini-tab {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mini-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.mini-tab.active { background: var(--brand-soft); color: var(--brand); border-color: color-mix(in srgb, var(--brand) 24%, transparent); }
+
+.edit-wrap { max-height: 560px; }
+.edit-table td { padding: 4px 6px; }
+
+.cell-input {
+  width: 100%;
+  min-width: 78px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 5px;
+  padding: 3px 5px;
+  font-size: 11.5px;
+  font-family: var(--mono);
+  color: var(--ink-soft);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.cell-input:hover { border-color: var(--line); background: var(--card-soft); }
+.cell-input:focus { outline: none; border-color: var(--brand); background: var(--card); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 14%, transparent); }
+.cell-input.num { text-align: right; }
+.cell-input.is-edited { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 34%, transparent); color: var(--ink); }
+
+.row-removed td { opacity: 0.55; text-decoration: line-through; text-decoration-color: var(--rose); }
+
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+@media (max-width: 760px) {
+  .check-grid { grid-template-columns: 1fr; }
+  .scroll-hint { display: flex; }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+  .tab { justify-content: center; padding: 0 8px; font-size: 11.5px; }
+  .tabs-spacer, .tabs-actions { display: none; }
+  .matrix th:first-child, .matrix td:first-child { min-width: 130px; }
+  .path-cell { font-size: 10.5px; }
 }

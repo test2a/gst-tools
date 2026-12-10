@@ -19,7 +19,7 @@
 
   var GSTIN_PATTERN = '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$';
   var DATE_PATTERN = '^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$';
-  var POS_PATTERN = '^(0[1-9]|[12][0-9]|3[0-8]|9[6-9])$';
+  var POS_PATTERN = '^(0[1-9]|[12][0-9]|3[0-8]|96|97)$';
   var FP_PATTERN = '^(0[1-9]|1[0-2])[0-9]{4}$';
 
   function num(extra) {
@@ -74,7 +74,7 @@
     irn: str(),
     irngendate: str(),
     srctyp: str(),
-    opd: str()
+    opd: str({ pattern: '^[0-9]{4}-(0[1-9]|1[012])$' })
   };
 
   var b2bInvoice = {
@@ -117,6 +117,18 @@
     })
   };
 
+  var expItem = {
+    type: 'object',
+    required: ['txval', 'rt'],
+    additionalProperties: false,
+    properties: {
+      rt: RATE,
+      txval: num(),
+      iamt: num(),
+      csamt: num()
+    }
+  };
+
   var expInvoice = {
     type: 'object',
     required: ['inum', 'idt', 'val', 'itms'],
@@ -126,10 +138,10 @@
       idt: DATE,
       val: num(),
       sbpcode: str({ maxLength: 6 }),
-      sbnum: { anyOf: [{ type: 'number' }, { type: 'string' }] },
+      sbnum: str({ pattern: '^[0-9]{3,7}$' }),
       sbdt: DATE,
       diff_percent: { type: 'number' },
-      itms: ITEMS
+      itms: { type: 'array', minItems: 1, items: expItem }
     }
   };
 
@@ -161,16 +173,33 @@
     }
   };
 
+  var b2csaItem = {
+    type: 'object',
+    required: ['rt', 'txval'],
+    additionalProperties: false,
+    properties: {
+      rt: RATE,
+      txval: num(),
+      iamt: num(),
+      camt: num(),
+      samt: num(),
+      csamt: num()
+    }
+  };
+
+  // b2csa appears both flat (offline tool spreadsheet) and with a rate-wise
+  // itms array (GSTR-1 API / GST 3.2.4). Accept both and merge on the key.
   var b2csaRow = {
     type: 'object',
-    required: ['sply_ty', 'pos', 'rt', 'txval', 'omon'],
+    required: ['sply_ty', 'pos', 'omon'],
     additionalProperties: false,
     properties: Object.assign({}, b2csRow.properties, {
       omon: { type: 'string', pattern: FP_PATTERN },
       otyp: str({ maxLength: 2 }),
       opos: POS,
       ort: RATE,
-      oid: str()
+      oid: str(),
+      itms: { type: 'array', minItems: 1, items: b2csaItem }
     })
   };
 
@@ -190,7 +219,7 @@
     itms: ITEMS,
     irn: str(),
     irngendate: str(),
-    opd: str(),
+    opd: str({ pattern: '^[0-9]{4}-(0[1-9]|1[012])$' }),
     srctyp: str()
   };
 
@@ -216,7 +245,7 @@
     required: ['typ', 'ntty', 'nt_num', 'nt_dt', 'val', 'itms'],
     additionalProperties: false,
     properties: {
-      typ: { type: 'string', enum: ['B2CL', 'B2CS', 'EXPWP', 'EXPWOP', 'SEZWP', 'SEZWOP'] },
+      typ: { type: 'string', enum: ['B2CL', 'EXPWP', 'EXPWOP'] },
       ntty: { type: 'string', enum: ['C', 'D', 'R'] },
       nt_num: str({ minLength: 1, maxLength: 16 }),
       nt_dt: DATE,
@@ -281,9 +310,52 @@
     })
   };
 
+  var supecoRow = {
+    type: 'object',
+    required: ['etin', 'suppval'],
+    additionalProperties: false,
+    properties: {
+      etin: GSTIN,
+      suppval: num(),
+      igst: num(),
+      cgst: num(),
+      sgst: num(),
+      cess: num()
+    }
+  };
+
+  var ecoB2BRow = {
+    type: 'object',
+    required: ['retin', 'stin', 'inv'],
+    additionalProperties: false,
+    properties: {
+      retin: GSTIN,
+      stin: GSTIN,
+      inv: { type: 'array', minItems: 1, items: b2bInvoice }
+    }
+  };
+
+  var ecoB2CRow = {
+    type: 'object',
+    required: ['retin', 'stin', 'sply_ty', 'pos', 'rt', 'txval'],
+    additionalProperties: false,
+    properties: {
+      retin: GSTIN,
+      stin: GSTIN,
+      sply_ty: { type: 'string', enum: ['INTER', 'INTRA'] },
+      pos: POS,
+      rt: RATE,
+      txval: num(),
+      iamt: num(),
+      camt: num(),
+      samt: num(),
+      csamt: num()
+    }
+  };
+
   var hsnEntry = {
     type: 'object',
-    required: ['hsn_sc', 'num', 'desc', 'uqc', 'qty', 'rt', 'txval'],
+    required: ['hsn_sc', 'num', 'uqc', 'qty', 'rt', 'txval'],
     additionalProperties: false,
     properties: {
       hsn_sc: str({ maxLength: 8 }),
@@ -307,7 +379,7 @@
     required: ['doc_num', 'docs'],
     additionalProperties: false,
     properties: {
-      doc_num: { anyOf: [{ type: 'number' }, { type: 'string' }] },
+      doc_num: { type: 'integer', minimum: 1, maximum: 16 },
       docs: {
         type: 'array',
         minItems: 1,
@@ -317,8 +389,8 @@
           additionalProperties: false,
           properties: {
             num: { type: 'number' },
-            from: str({ maxLength: 20 }),
-            to: str({ maxLength: 20 }),
+            from: str({ maxLength: 16 }),
+            to: str({ maxLength: 16 }),
             totnum: num(),
             cancel: num(),
             net_issue: num()
@@ -439,7 +511,7 @@
               properties: {
                 sply_ty: {
                   type: 'string',
-                  enum: ['INTRB2B', 'INTRAB2B', 'INTRB2C', 'INTRAB2C', 'INTER', 'INTRA']
+                  enum: ['INTRB2B', 'INTRAB2B', 'INTRB2C', 'INTRAB2C']
                 },
                 nil_amt: num(),
                 expt_amt: num(),
@@ -507,20 +579,38 @@
         type: 'object',
         additionalProperties: false,
         properties: {
-          clttx: { type: 'array', items: { type: 'object' } },
-          paytx: { type: 'array', items: { type: 'object' } }
+          clttx: { type: 'array', items: supecoRow },
+          paytx: { type: 'array', items: supecoRow }
         }
       },
-      eco: { type: 'array', items: { type: 'object' } },
-      ecoa: { type: 'array', items: { type: 'object' } },
-      ecob2b: { type: 'array', items: { type: 'object' } },
-      ecob2c: { type: 'array', items: { type: 'object' } },
-      ecourp2b: { type: 'array', items: { type: 'object' } },
-      ecourp2c: { type: 'array', items: { type: 'object' } },
-      ecoab2b: { type: 'array', items: { type: 'object' } },
-      ecoab2c: { type: 'array', items: { type: 'object' } },
-      ecoaurp2b: { type: 'array', items: { type: 'object' } },
-      ecoaurp2c: { type: 'array', items: { type: 'object' } }
+      supecoa: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          clttx: { type: 'array', items: supecoRow },
+          paytx: { type: 'array', items: supecoRow }
+        }
+      },
+      ecom: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          b2b: { type: 'array', items: ecoB2BRow },
+          b2c: { type: 'array', items: ecoB2CRow },
+          urp2b: { type: 'array', items: ecoB2BRow },
+          urp2c: { type: 'array', items: ecoB2CRow }
+        }
+      },
+      ecoma: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          b2ba: { type: 'array', items: ecoB2BRow },
+          b2ca: { type: 'array', items: ecoB2CRow },
+          urp2ba: { type: 'array', items: ecoB2BRow },
+          urp2ca: { type: 'array', items: ecoB2CRow }
+        }
+      }
     }
   };
 
@@ -619,6 +709,7 @@
       short: 'B2CS amend.',
       kind: 'summary',
       keyFields: ['sply_ty', 'pos', 'typ', 'rt', 'omon'],
+      hasItms: true,
       desc: 'Amendments to B2C small summary rows of earlier periods.'
     },
     {
@@ -751,94 +842,22 @@
       desc: 'Serial-number ranges of invoices, credit notes, debit notes and other documents issued during the period.'
     },
     {
-      key: 'eco',
+      key: 'ecom',
       table: '14',
       label: 'E-commerce operator supplies',
-      short: 'ECO',
+      short: 'ECOM',
       kind: 'generic',
       keyFields: [],
-      desc: 'Supplies notified under section 9(5) reported through e-commerce operators.'
+      desc: 'Supplies notified under section 9(5) reported through e-commerce operators, split into B2B / B2C and registered / unregistered.'
     },
     {
-      key: 'ecoa',
+      key: 'ecoma',
       table: '14 amend.',
       label: 'E-commerce amendments',
-      short: 'ECO amend.',
+      short: 'ECOM amend.',
       kind: 'generic',
       keyFields: [],
-      desc: 'Amendments to section 9(5) e-commerce supplies.'
-    },
-    {
-      key: 'ecob2b',
-      table: '14',
-      label: 'E-commerce B2B',
-      short: 'ECO B2B',
-      kind: 'generic',
-      keyFields: ['ctin', 'doc_num'],
-      desc: 'B2B supplies made through e-commerce operators.'
-    },
-    {
-      key: 'ecourp2b',
-      table: '14',
-      label: 'E-commerce unregistered B2B',
-      short: 'ECO UR B2B',
-      kind: 'generic',
-      keyFields: ['pos', 'doc_num'],
-      desc: 'Unregistered B2B supplies made through e-commerce operators.'
-    },
-    {
-      key: 'ecob2c',
-      table: '14',
-      label: 'E-commerce B2C',
-      short: 'ECO B2C',
-      kind: 'summary',
-      keyFields: ['pos', 'rt'],
-      desc: 'B2C supplies made through e-commerce operators.'
-    },
-    {
-      key: 'ecourp2c',
-      table: '14',
-      label: 'E-commerce unregistered B2C',
-      short: 'ECO UR B2C',
-      kind: 'summary',
-      keyFields: ['pos', 'rt'],
-      desc: 'Unregistered B2C supplies made through e-commerce operators.'
-    },
-    {
-      key: 'ecoab2b',
-      table: '14 amend.',
-      label: 'E-commerce B2B amendments',
-      short: 'ECO B2B amend.',
-      kind: 'generic',
-      keyFields: ['ctin', 'doc_num'],
-      desc: 'Amendments to e-commerce B2B supplies.'
-    },
-    {
-      key: 'ecoab2c',
-      table: '14 amend.',
-      label: 'E-commerce B2C amendments',
-      short: 'ECO B2C amend.',
-      kind: 'summary',
-      keyFields: ['pos', 'rt', 'omon'],
-      desc: 'Amendments to e-commerce B2C supplies.'
-    },
-    {
-      key: 'ecoaurp2b',
-      table: '14 amend.',
-      label: 'E-commerce UR B2B amendments',
-      short: 'ECO UR B2B amend.',
-      kind: 'generic',
-      keyFields: ['pos', 'doc_num'],
-      desc: 'Amendments to unregistered B2B e-commerce supplies.'
-    },
-    {
-      key: 'ecoaurp2c',
-      table: '14 amend.',
-      label: 'E-commerce UR B2C amendments',
-      short: 'ECO UR B2C amend.',
-      kind: 'summary',
-      keyFields: ['pos', 'rt', 'omon'],
-      desc: 'Amendments to unregistered B2C e-commerce supplies.'
+      desc: 'Amendments to section 9(5) e-commerce supplies reported earlier.'
     },
     {
       key: 'supeco',
@@ -848,6 +867,15 @@
       kind: 'generic',
       keyFields: [],
       desc: 'Supplies on which e-commerce operators collect tax at source under section 52.'
+    },
+    {
+      key: 'supecoa',
+      table: '15 amend.',
+      label: 'E-commerce TCS amendments',
+      short: 'SUPECO amend.',
+      kind: 'generic',
+      keyFields: [],
+      desc: 'Amendments to supplies on which e-commerce operators collect tax at source.'
     }
   ];
 
@@ -857,6 +885,9 @@
     'chksum',
     'cflag',
     'flag',
+    'updflag',
+    'updby',
+    'cfs3b',
     'updby',
     'd_flag',
     'id',
@@ -897,17 +928,10 @@
     'txpda',
     'hsn',
     'doc_issue',
-    'eco',
-    'ecoa',
-    'ecob2b',
-    'ecourp2b',
-    'ecob2c',
-    'ecourp2c',
-    'ecoab2b',
-    'ecoab2c',
-    'ecoaurp2b',
-    'ecoaurp2c',
-    'supeco'
+    'ecom',
+    'ecoma',
+    'supeco',
+    'supecoa'
   ];
 
   return {

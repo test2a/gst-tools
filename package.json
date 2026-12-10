@@ -10,7 +10,8 @@
   },
   "description": "Local, schema-checked merge of multiple GSTR-1 JSON files",
   "scripts": {
-    "test": "node tests/merge.test.js",
+    "test": "node tests/merge.test.js && node tests/checks.test.js",
+    "test:checks": "node tests/checks.test.js",
     "validate": "node tools/validate.js",
     "samples": "node tools/make-samples.js",
     "serve": "python3 serve.py"

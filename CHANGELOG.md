@@ -10,6 +10,38 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.2.0] — 2026-12-11
+
+The ledger-vs-HSN check now compares every tax head, not just taxable value, and
+the HSN editor separates B2B from B2C so each can be fixed on its own.
+
+### Added
+
+- **Head-by-head reconciliation.** For each group (registered, consumer, all),
+  taxable value, IGST, CGST, SGST and Cess are compared against the HSN/SAC
+  summary separately, with a one-rupee tolerance per head. Previously only
+  taxable value was compared, so a state that charged the right total tax under
+  the wrong head passed unnoticed.
+- Failing heads are named in the group header and highlighted row by row, so a
+  reader sees which head disagrees without scanning for it.
+- Invoice value is shown for reference only and never counts as a failure: HSN
+  rows carry no invoice value, so there is nothing legitimate to compare it with.
+- Numeric strings in the input (`"10467.6"` as well as `10467.6`) are coerced, so
+  a file that mixes both still ties.
+- **HSN editor split by table.** The edit panel now shows B2B supplies, B2C
+  supplies and legacy `data` rows as separate blocks, each with its own row
+  count and edited counter, so a fix to a B2B row cannot be mistaken for a B2C
+  edit.
+- Nine head-level reconciliation tests (43 in the checks suite).
+
+### Fixed
+
+- **Ledger invoice value was `NaN`.** Reconciliation summed the ledger with a
+  helper that never returned invoice value, so `0 + undefined` poisoned the
+  figure. The sum is now computed and matches the invoices.
+- HSN rows in the editor were all labelled "HSN", making a B2B row
+  indistinguishable from a B2C row; each row now carries its table.
+
 ## [1.1.0] — 2026-12-10
 
 Adds a **Checks** tab: the merger now audits the merged return the way a reviewer
@@ -104,5 +136,6 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.2.0 | 2026-12-11 | Head-by-head ledger-vs-HSN reconciliation; HSN editor split into B2B / B2C |
 | 1.1.0 | 2026-12-10 | Checks tab: HSN length, document coverage, ledger reconciliation, duplicates, inline edits, changelog |
 | 1.0.0 | 2026-12-09 | First release of the GSTR-1 Merger |

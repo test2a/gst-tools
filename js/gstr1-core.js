@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.2.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -3222,6 +3222,13 @@
   // row; the path is JSON-Pointer-like and is what applyEdits consumes.
   function sectionCells(meta, value) {
     var rows = [];
+    // The HSN section holds three separate tables. Carry the table name on
+    // every row so the editor (and the report) can tell a B2B row from a B2C
+    // row instead of showing one undifferentiated list.
+    function tableOf(path) {
+      var m = /^\$\.hsn\.([A-Za-z0-9_]+)/.exec(path);
+      return m ? m[1] : null;
+    }
     function walk(node, path, rowLabel, rowIndex) {
       if (Array.isArray(node)) {
         node.forEach(function (child, i) {
@@ -3234,6 +3241,7 @@
       if (scalars.length) {
         rows.push({
           section: meta.key,
+          table: meta.kind === 'hsn' ? tableOf(path) : null,
           path: path,
           label: rowLabel,
           index: rowIndex,
@@ -3248,6 +3256,7 @@
         else if (k === 'nt') lbl = 'Note';
         else if (k === 'docs') lbl = 'Series';
         else if (k === 'itms') lbl = 'Line';
+        else if (meta.kind === 'hsn') lbl = k === 'data' ? 'Legacy' : (k === 'hsn_b2b' ? 'B2B' : k === 'hsn_b2c' ? 'B2C' : k);
         walk(v, path + '.' + k, lbl, null);
       });
     }

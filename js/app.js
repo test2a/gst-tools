@@ -1037,23 +1037,58 @@
   function renderEditable(meta, value, extraSummary) {
     var cells = Core.sectionCells(meta, value);
     var MAX = 300;
-    var shown = cells.slice(0, MAX);
-    var editedCount = Object.keys(state.overrides).filter(function (p) { return p.indexOf('$.' + meta.key) === 0; }).length;
-    var body = shown.map(function (row) {
-      return '<tr>' +
-        '<td class="mono" style="white-space:nowrap">' + esc(row.label) + (row.index !== null ? ' ' + (row.index + 1) : '') + '</td>' +
-        row.fields.map(function (f) { return '<td>' + editCell(row, f) + '</td>'; }).join('') +
-        '</tr>';
-    }).join('');
+
+    // The HSN section is three separate tables sharing one key. Editing them
+    // as one list hides which table a row belongs to, so split it: each table
+    // gets its own block, its own count and its own reset.
+    var groups = meta.kind === 'hsn'
+      ? [
+          { table: 'hsn_b2b', title: 'B2B supplies', sub: 'Table 12 — HSN/SAC summary for registered recipients.' },
+          { table: 'hsn_b2c', title: 'B2C supplies', sub: 'Table 12 — HSN/SAC summary for unregistered recipients and exports.' },
+          { table: 'data', title: 'Legacy rows', sub: 'Older files put both summaries in one "data" array. These are kept as found.' }
+        ]
+      : [{ table: null, title: null, sub: null }];
+
+    var renderBlock = function (group) {
+      var rows = group.table === null ? cells : cells.filter(function (c) { return c.table === group.table; });
+      var shown = rows.slice(0, MAX);
+      var prefix = '$.' + meta.key;
+      var editedCount = Object.keys(state.overrides).filter(function (p) {
+        if (p.indexOf(prefix) !== 0) return false;
+        return group.table === null || p.indexOf(prefix + '.' + group.table) === 0;
+      }).length;
+      var body = shown.map(function (row) {
+        return '<tr>' +
+          '<td class="mono" style="white-space:nowrap">' + esc(row.label) + (row.index !== null ? ' ' + (row.index + 1) : '') + '</td>' +
+          row.fields.map(function (f) { return '<td>' + editCell(row, f) + '</td>'; }).join('') +
+          '</tr>';
+      }).join('');
+      var head = group.title
+        ? '<div class="edit-sub-head"><div><h3>' + esc(group.title) +
+            '<span class="faint" style="font-size:11px;font-weight:400;margin-left:8px">' + rows.length + ' ' + plural(rows.length, 'row') + '</span></h3>' +
+            '<p class="sub">' + esc(group.sub) + '</p></div>' +
+            (editedCount ? '<span class="status info">' + editedCount + ' edited</span>' : '') + '</div>'
+        : '';
+      if (!rows.length) {
+        return group.title ? head + '<p class="faint" style="font-size:11px;margin:4px 0 10px">No ' + esc(group.title.toLowerCase()) + ' rows in this return.</p>' : '';
+      }
+      return head +
+        '<div class="table-wrap edit-wrap"><table class="edit-table">' +
+        '<thead><tr><th>Row</th>' + (shown[0] ? shown[0].fields.map(function (f) { return '<th>' + esc(f.key) + '</th>'; }).join('') : '') + '</tr></thead>' +
+        '<tbody>' + body + '</tbody></table></div>' +
+        (rows.length > MAX ? '<p class="faint" style="font-size:11px;margin-top:6px">Showing the first ' + MAX + ' of ' + rows.length + ' rows.</p>' : '');
+    };
+
+    var totalEdited = Object.keys(state.overrides).filter(function (p) { return p.indexOf('$.' + meta.key) === 0; }).length;
+    var blocks = groups.map(renderBlock).join('');
+
     return '<div class="panel-head" style="margin-top:18px"><div><h2>Edit ' + esc(meta.label) + '</h2>' +
-      '<p>Every field is editable. Changes are re-validated immediately; the JSON path is in the tooltip.</p></div>' +
-      '<div class="panel-actions">' + (editedCount ? '<span class="status info">' + editedCount + ' edited</span>' +
+      '<p>Every field is editable. Changes are re-validated immediately; the JSON path is in the tooltip.' +
+      (meta.kind === 'hsn' ? ' B2B and B2C rows are edited separately, so a fix to one does not disturb the other.' : '') + '</p></div>' +
+      '<div class="panel-actions">' + (totalEdited ? '<span class="status info">' + totalEdited + ' edited</span>' +
         '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>' : '') + '</div></div>' +
       '<div class="scroll-hint">' + icon('arrow') + 'Scroll the table sideways for more fields</div>' +
-      '<div class="table-wrap edit-wrap"><table class="edit-table">' +
-      '<thead><tr><th>Row</th>' + (shown[0] ? shown[0].fields.map(function (f) { return '<th>' + esc(f.key) + '</th>'; }).join('') : '') + '</tr></thead>' +
-      '<tbody>' + (body || '<tr><td class="empty-state">No editable rows.</td></tr>') + '</tbody></table></div>' +
-      (cells.length > MAX ? '<p class="faint" style="font-size:11px;margin-top:6px">Showing the first ' + MAX + ' of ' + cells.length + ' rows. Edit the rest in the JSON, or split the file.</p>' : '');
+      (blocks || '<p class="empty-state">No editable rows.</p>');
   }
 
   function renderChecks(result, el) {

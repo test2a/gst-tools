@@ -245,6 +245,165 @@ test('HSN entirely absent sets hsnMissing and is not an issue', function () {
 });
 
 // ---------------------------------------------------------------------------
+// Reconciliation head by head
+// ---------------------------------------------------------------------------
+test('recon: all five heads tie when ledger and HSN agree', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
+    hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  ['taxable', 'igst', 'cgst', 'sgst', 'cess'].forEach(function (k) {
+    assert.ok(g.heads[k], 'head ' + k + ' must exist');
+    assert.strictEqual(g.heads[k].ok, true, k + ' must tie');
+    assert.strictEqual(g.heads[k].diff, 0, k + ' diff must be zero');
+  });
+  assert.deepStrictEqual(g.failingHeads, []);
+  assert.strictEqual(g.balanced, true);
+});
+
+test('recon: IGST vs CGST/SGST split fails the IGST head', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
+    // The HSN row places the same tax intra-state instead of inter-state.
+    hsn: { hsn_b2b: [hsnRow('998314', 1000, { camt: 180, samt: 180, iamt: 0 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.strictEqual(g.heads.igst.ok, false);
+  assert.strictEqual(g.heads.igst.diff, -180);
+  assert.strictEqual(g.heads.taxable.ok, true, 'taxable still ties');
+  assert.strictEqual(g.heads.taxable.diff, 0);
+  assert.ok(g.failingHeads.indexOf('IGST') !== -1, 'IGST must be a failing head');
+  // The engine flags each head on its own, so the mirror-image CGST and SGST
+  // gaps appear too. The IGST finding itself is asserted precisely above.
+  assert.deepStrictEqual(g.failingHeads, ['IGST', 'CGST', 'SGST']);
+  assert.strictEqual(g.balanced, false);
+});
+
+test('recon: an IGST-only mismatch (HSN tax simply absent) fails only IGST', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
+    // CGST and SGST stay zero on both sides, so only IGST can fail.
+    hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 0 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.strictEqual(g.heads.igst.ok, false);
+  assert.strictEqual(g.heads.igst.diff, -180);
+  assert.strictEqual(g.heads.cgst.empty, true);
+  assert.strictEqual(g.heads.sgst.empty, true);
+  assert.deepStrictEqual(g.failingHeads, ['IGST']);
+  assert.strictEqual(g.balanced, false);
+});
+
+test('recon: a cess-only mismatch fails only the Cess head', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
+    hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180, csamt: 50 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.deepStrictEqual(g.failingHeads, ['Cess']);
+  assert.strictEqual(g.heads.cess.ok, false);
+  assert.strictEqual(g.heads.cess.diff, 50);
+  ['taxable', 'igst', 'cgst', 'sgst'].forEach(function (k) {
+    assert.strictEqual(g.heads[k].ok, true, k + ' must still tie');
+  });
+  assert.strictEqual(g.balanced, false);
+});
+
+test('recon: zero on both sides is not a failure', function () {
+  // An intra-state return: no IGST and no cess anywhere.
+  var f = base({
+    b2cs: [b2cs('OE', '27', 18, 5000)],
+    hsn: { hsn_b2c: [hsnRow('998314', 5000, { camt: 450, samt: 450 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'consumer');
+  assert.strictEqual(g.heads.igst.empty, true);
+  assert.strictEqual(g.heads.igst.ok, true);
+  assert.strictEqual(g.heads.cess.empty, true);
+  assert.strictEqual(g.heads.cess.ok, true);
+  assert.deepStrictEqual(g.failingHeads, []);
+  assert.strictEqual(g.balanced, true);
+});
+
+test('recon: invoice value is never comparable and never fails', function () {
+  // The invoice val is 1,180,000 while the HSN rows total only 1,000 of value:
+  // wildly different, and still not a finding.
+  var f = base({
+    b2b: [{
+      ctin: CTIN,
+      inv: [{ inum: 'INV-001', idt: '05-04-2026', val: 1180000, pos: '29', rchrg: 'N', inv_typ: 'R',
+        itms: [item(1, 18, 1000, 180)] }]
+    }],
+    hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.strictEqual(g.heads.invoiceValue.notComparable, true);
+  assert.strictEqual(g.heads.invoiceValue.hsn, null);
+  assert.strictEqual(g.heads.invoiceValue.ledger, 1180000);
+  assert.strictEqual(g.failingHeads.indexOf('Invoice value'), -1);
+  assert.strictEqual(g.balanced, true);
+});
+
+test('recon: numeric strings are coerced on both sides', function () {
+  var f = base({
+    b2b: [{
+      ctin: CTIN,
+      inv: [{ inum: 'INV-001', idt: '05-04-2026', val: 1345.67, pos: '29', rchrg: 'N', inv_typ: 'R',
+        itms: [{ num: 1, itm_det: { rt: 18, txval: '1234.56', iamt: '111.11', camt: 0, samt: 0, csamt: 0 } }] }]
+    }],
+    hsn: { hsn_b2b: [hsnRow('998314', '1234.56', { iamt: '111.11' })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.strictEqual(g.heads.taxable.ledger, 1234.56, 'string ledger txval must be coerced once');
+  assert.strictEqual(g.heads.taxable.hsn, 1234.56, 'string HSN txval must be coerced once');
+  assert.strictEqual(g.heads.taxable.ok, true);
+  assert.strictEqual(g.heads.igst.ledger, 111.11);
+  assert.strictEqual(g.heads.igst.hsn, 111.11);
+  assert.strictEqual(g.heads.igst.ok, true);
+});
+
+test('recon: consumer group reconciles head by head, then flags CGST only', function () {
+  var f = base({
+    b2cs: [b2cs('OE', '27', 18, 5000, 450, 450)],
+    hsn: { hsn_b2c: [hsnRow('998314', 5000, { camt: 450, samt: 450 })] }
+  });
+  var tied = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'consumer');
+  assert.strictEqual(tied.heads.taxable.ok, true);
+  assert.strictEqual(tied.heads.cgst.ok, true);
+  assert.strictEqual(tied.heads.sgst.ok, true);
+  assert.deepStrictEqual(tied.failingHeads, []);
+  assert.strictEqual(tied.balanced, true);
+
+  f.hsn.hsn_b2c[0].camt = 400;
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'consumer');
+  assert.deepStrictEqual(g.failingHeads, ['CGST']);
+  assert.strictEqual(g.heads.cgst.diff, -50);
+  assert.strictEqual(g.heads.cgst.ok, false);
+  assert.strictEqual(g.heads.sgst.ok, true, 'SGST is unaffected');
+  assert.strictEqual(g.balanced, false);
+});
+
+test('recon: a 0.50 head gap is tolerated but a 2.00 gap fails', function () {
+  var mk = function (camt) {
+    return base({
+      b2cs: [b2cs('OE', '27', 18, 5000, 450, 450)],
+      hsn: { hsn_b2c: [hsnRow('998314', 5000, { camt: camt, samt: 450 })] }
+    });
+  };
+  var small = reconGroup(C.mergeFiles([{ name: 'a.json', json: mk(450.5) }], {}), 'consumer');
+  assert.strictEqual(small.heads.cgst.diff, 0.5);
+  assert.strictEqual(small.heads.cgst.ok, true, 'a 0.50 gap is within tolerance');
+  assert.deepStrictEqual(small.failingHeads, []);
+  assert.strictEqual(small.balanced, true);
+
+  var big = reconGroup(C.mergeFiles([{ name: 'a.json', json: mk(452) }], {}), 'consumer');
+  assert.strictEqual(big.heads.cgst.diff, 2);
+  assert.strictEqual(big.heads.cgst.ok, false, 'a 2.00 gap is outside tolerance');
+  assert.deepStrictEqual(big.failingHeads, ['CGST']);
+  assert.strictEqual(big.balanced, false);
+});
+
+// ---------------------------------------------------------------------------
 // Duplicates
 // ---------------------------------------------------------------------------
 function dupPair() {

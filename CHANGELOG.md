@@ -10,6 +10,31 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.6.0] — 2026-12-11
+
+The JSON indent of the downloaded return is now a setting, defaulting to the
+four spaces the GST Offline Tool and the GSTR-1 validators write.
+
+### Added
+
+- **Indent setting** in the merge-output bar: 4 spaces (default), 2 spaces, or
+  tab. A file we write and one gsttool.in re-saves now differ only in their
+  parser-optional `\/` escaping, so the two can be diffed directly.
+- **Trailing newline** toggle, off by default, matching the Offline Tool.
+- One test covering all four combinations and asserting they parse to the same
+  document.
+
+### Notes
+
+- Whitespace carries no meaning in JSON, so this changes nothing the portal
+  reads. It exists so a submitted file and a validator's copy are comparable.
+- When checked against gsttool.in's validator, the November return passes with
+  zero errors. That tool also silently rewrites two values on that file: a
+  credit-note `val` that disagreed with its own line items, and a blank HSN
+  code it replaces with an invented one. This merger deliberately keeps the
+  original values and flags both instead, so nothing is changed without the
+  user seeing it.
+
 ## [1.5.0] — 2026-12-11
 
 Editing the merged return is now its own tab. It was reachable before, but only
@@ -209,6 +234,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.6.0 | 2026-12-11 | JSON indent is a setting (4 spaces default, matching the Offline Tool) |
 | 1.5.0 | 2026-12-11 | Edit is its own tab; the editor was buried on the Checks tab |
 | 1.4.0 | 2026-12-11 | Credit notes netted in ledger-vs-HSN, so a clean return ties |
 | 1.3.0 | 2026-12-11 | HSN/SAC rate check: every summary row re-costed from its rate |

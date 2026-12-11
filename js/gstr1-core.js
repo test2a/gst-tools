@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.5.0';
+  var APP_VERSION = '1.6.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -3544,6 +3544,8 @@
     var ctx = {
       strategy: options.strategy === 'first' ? 'first' : 'sum',
       duplicatePolicy: options.duplicatePolicy === 'dedupe' ? 'dedupe' : 'sum',
+      indent: options.indent === undefined ? 4 : options.indent,
+      trailingNewline: !!options.trailingNewline,
       conflicts: [],
       conflictCount: 0,
       defaults: [],
@@ -3622,7 +3624,14 @@
       removeEmptySections(output);
       output = orderDocument(output);
     }
-    var outputText = JSON.stringify(output, null, 2);
+    // Indent is a setting: 4 spaces matches the GST Offline Tool and the
+    // GSTR-1 validators, 2 is the more compact default. A tab is also offered.
+    // A trailing newline is added only when asked for.
+    var indentOption = options.indent === undefined ? 4 : options.indent;
+    var indent = indentOption === 'tab' || indentOption === '\t' ? '\t'
+      : (Number(indentOption) === 2 ? 2 : 4);
+    var outputText = JSON.stringify(output, null, indent) +
+      (options.trailingNewline ? '\n' : '');
     var validation = validateOutput(output);
 
     var checks = defaultChecks(options);

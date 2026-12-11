@@ -803,6 +803,26 @@ test('HSN rate: only errors block, warnings are listed', function () {
   assert.strictEqual(off.report.checks.hsnRate.count, 0, 'the check can be switched off');
 });
 
+test('output indent is a setting: 4 spaces by default', function () {
+  var f = cleanDoc();
+  var def = C.mergeFiles([{ name: 'a.json', json: f }], {});
+  assert.ok(def.outputText.indexOf('\n    "gstin"') !== -1, 'default is 4 spaces');
+  assert.ok(!def.outputText.endsWith('\n'), 'no trailing newline by default');
+
+  var two = C.mergeFiles([{ name: 'a.json', json: f }], { indent: 2 });
+  assert.ok(two.outputText.indexOf('\n  "gstin"') !== -1, '2 spaces when asked');
+
+  var tab = C.mergeFiles([{ name: 'a.json', json: f }], { indent: 'tab' });
+  assert.ok(tab.outputText.indexOf('\n\t"gstin"') !== -1, 'tab when asked');
+
+  // Every mode is the same document.
+  assert.deepStrictEqual(JSON.parse(def.outputText), JSON.parse(two.outputText));
+  assert.deepStrictEqual(JSON.parse(def.outputText), JSON.parse(tab.outputText));
+
+  var nl = C.mergeFiles([{ name: 'a.json', json: f }], { trailingNewline: true });
+  assert.ok(nl.outputText.endsWith('\n'), 'trailing newline when asked');
+});
+
 // ---------------------------------------------------------------------------
 var failed = 0;
 tests.forEach(function (t) {

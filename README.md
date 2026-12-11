@@ -73,6 +73,22 @@ Identity keys are the document/summary keys used by the GST return, not the posi
 
 ---
 
+## Output format
+
+The downloaded return is indented with four spaces by default — the same as the
+GST Offline Tool and the GSTR-1 validators write — so a file from this tool and
+a validator's re-saved copy can be compared directly. The **Indent** setting in
+the output bar also offers two spaces or a tab, and a **Trailing newline**
+toggle, off by default.
+
+Whitespace carries no meaning in JSON; this is for diffing, not for the portal.
+
+Only two differences remain between our file and gsttool.in's copy of the same
+return: it escapes `/` as `\/` (PHP's default, still valid JSON), and it
+silently changes two values — a credit note whose `val` disagreed with its line
+items, and a blank HSN code it fills with an invented one. This tool keeps the
+original values and flags both in the Checks tab instead.
+
 ## Schema
 
 The GSTN does not publish a formal JSON Schema for the GSTR-1 upload file. The schema shipped here (`schema/gstr1.schema.json`) is derived from:

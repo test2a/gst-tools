@@ -15,7 +15,7 @@
   var state = {
     files: [],
     result: null,
-    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum' },
+    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false },
     settings: { turnoverKnown: false, above5Cr: false, turnover: null, checks: { hsn: true, documents: true, reconcile: true, duplicates: true } },
     overrides: {},
     removals: [],
@@ -297,7 +297,7 @@
         isDemo: true
       };
     });
-    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true };
+    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false };
     state.section = null;
     compute();
     state.tab = 'overview';
@@ -331,7 +331,7 @@
     state.files = [];
     state.result = null;
     state.section = null;
-    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true };
+    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false };
     showUploadError('');
     renderAll();
   }
@@ -1424,6 +1424,13 @@
         '<button class="btn btn-secondary" data-action="download-report-md">' + icon('file') + 'Report MD</button>' +
         (v.errorCount && !blocking ? '<button class="btn btn-ghost btn-sm" data-action="download-anyway">Download anyway</button>' : '') +
         '<label class="field-inline" style="margin-left:4px"><input type="checkbox" id="optStrict"' + (state.options.strict ? ' checked' : '') + '> <span style="font-size:11px;color:var(--muted)">Strip non-schema fields</span></label>' +
+        '<label class="field-inline" style="margin-left:4px"><span style="font-size:11px;color:var(--muted)">Indent</span> ' +
+          '<select class="input" id="optIndent" style="width:auto;padding:2px 6px;font-size:11px">' +
+            '<option value="4"' + (Number(state.options.indent) === 4 ? ' selected' : '') + '>4 spaces (offline tool, validators)</option>' +
+            '<option value="2"' + (Number(state.options.indent) === 2 ? ' selected' : '') + '>2 spaces</option>' +
+            '<option value="tab"' + (state.options.indent === 'tab' ? ' selected' : '') + '>Tab</option>' +
+          '</select></label>' +
+        '<label class="field-inline" style="margin-left:4px"><input type="checkbox" id="optTrailingNewline"' + (state.options.trailingNewline ? ' checked' : '') + '> <span style="font-size:11px;color:var(--muted)">Trailing newline</span></label>' +
       '</div>';
 
     var previewText = result.outputText;
@@ -1782,6 +1789,12 @@
         compute(); renderAll();
       } else if (id === 'optStrict') {
         state.options.strict = !!e.target.checked;
+        compute(); renderAll();
+      } else if (id === 'optIndent') {
+        state.options.indent = e.target.value === 'tab' ? 'tab' : (Number(e.target.value) === 2 ? 2 : 4);
+        compute(); renderAll();
+      } else if (id === 'optTrailingNewline') {
+        state.options.trailingNewline = !!e.target.checked;
         compute(); renderAll();
       } else if (id === 'optTurnover') {
         state.settings.turnoverKnown = !!e.target.checked;

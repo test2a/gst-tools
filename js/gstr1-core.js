@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.3.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -2774,6 +2774,7 @@
     var c = (options && options.checks) || {};
     return {
       hsn: c.hsn !== false,
+      hsnRate: c.hsnRate !== false,
       documents: c.documents !== false,
       reconcile: c.reconcile !== false,
       duplicates: c.duplicates !== false
@@ -2808,6 +2809,219 @@
     if (n > 50000000) return 6;
     if (n > 15000000) return 4;
     return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rate check for one HSN/SAC summary row
+  //
+  // The source document is the invoice, so an HSN row is valid only if its
+  // taxable value and rate reproduce its own tax heads:
+  //
+  //   1. IGST only        : IGST      == taxable * rate
+  //   2. CGST/SGST only   : CGST+SGST == taxable * rate (each == taxable*rate/2)
+  //   3. both together    : IGST/rate      -> the taxable taxed inter-state
+  //                         taxable - that -> the taxable taxed intra-state
+  //                         rate/2 on each of the two CGST/SGST halves
+  //      and the two amounts must add back to the total taxable.
+  //
+  // A row that carries all three heads applies the rate twice over: the IGST
+  // covers its own taxable, and CGST/SGST cover theirs again. Case 3 is the
+  // usual place a penny or two slips, so its CGST/SGST gap is reported as the
+  // specific finding to look at.
+  // ---------------------------------------------------------------------------
+  function checkHsnRate(row) {
+    var txval = numOrZero(row && row.txval);
+    var rate = numOrZero(row && row.rt);
+    var igst = numOrZero(row && row.iamt);
+    var cgst = numOrZero(row && row.camt);
+    var sgst = numOrZero(row && row.samt);
+    var cess = numOrZero(row && row.csamt);
+    var out = {
+      ok: true,
+      mode: 'none',
+      taxable: round2(txval),
+      rate: rate,
+      igst: round2(igst),
+      cgst: round2(cgst),
+      sgst: round2(sgst),
+      cess: round2(cess),
+      // what the heads should have been
+      expectIgst: 0,
+      expectCgst: 0,
+      expectSgst: 0,
+      // severity: 'error' blocks, 'warning' is listed to look at
+      severity: 'ok',
+      // differences (given - expected)
+      diffIgst: 0,
+      diffCgst: 0,
+      diffSgst: 0,
+      failures: [],
+      cgstSgstGap: false,
+      igstTaxable: null,
+      cgstSgstTaxable: null
+    };
+
+    if (!(rate > 0)) {
+      // A nil / exempt row carries no tax by definition; only flag tax on it.
+      if (txval > 0 && igst + cgst + sgst === 0) {
+        out.severity = 'warning';
+        out.failures.push('Row has a taxable value of ' + out.taxable + ' but a nil rate and no tax.');
+      }
+      if (txval === 0 && igst + cgst + sgst > 0) {
+        out.ok = false;
+        out.severity = 'error';
+        out.mode = 'invalid';
+        out.failures.push('Tax charged on a row with no taxable value and no rate.');
+      }
+      return out;
+    }
+
+    var hasIgst = igst !== 0;
+    var hasCgstSgst = cgst !== 0 || sgst !== 0;
+    // Tolerance is in paise, not a percentage: a rounding slip in a summary
+    // row is a paisa or two per figure, never a share of a crore. A percentage
+    // tolerance would let a 97-rupee error through on a large row.
+    var tol = function () { return 0.5; };
+
+    if (hasIgst && !hasCgstSgst) {
+      out.mode = 'igst';
+      out.expectIgst = round2(txval * rate / 100);
+      out.diffIgst = round2(igst - out.expectIgst);
+      if (Math.abs(out.diffIgst) > tol(out.expectIgst)) {
+        out.ok = false;
+        out.severity = 'error';
+        out.failures.push('IGST ' + out.igst + ' does not equal taxable x rate (' + out.expectIgst + ').');
+      }
+      return out;
+    }
+
+    if (!hasIgst && hasCgstSgst) {
+      out.mode = 'cgst_sgst';
+      var half = txval * rate / 200;
+      out.expectCgst = round2(half);
+      out.expectSgst = round2(half);
+      out.diffCgst = round2(cgst - out.expectCgst);
+      out.diffSgst = round2(sgst - out.expectSgst);
+      if (Math.abs(out.diffCgst) > tol(out.expectCgst) || Math.abs(out.diffSgst) > tol(out.expectSgst)) {
+        out.ok = false;
+        var total = round2(cgst + sgst);
+        var want = round2(txval * rate / 100);
+        out.severity = 'error';
+        if (Math.abs(round2(total - want)) > tol(want)) {
+          out.failures.push('CGST+SGST ' + total + ' does not equal taxable x rate (' + want + ').');
+        } else {
+          out.failures.push('CGST ' + out.cgst + ' and SGST ' + out.sgst + ' are not equal halves of ' + want + '.');
+        }
+      }
+      return out;
+    }
+
+    if (hasIgst && hasCgstSgst) {
+      out.mode = 'mixed';
+      // 1. How much of the taxable was taxed inter-state, at the full rate?
+      out.igstTaxable = round2(igst / (rate / 100));
+      // 2. The rest was taxed intra-state, at half the rate on each of the two.
+      out.cgstSgstTaxable = round2(txval - out.igstTaxable);
+      var halfRate = rate / 200;
+      out.expectCgst = round2(out.cgstSgstTaxable * halfRate);
+      out.expectSgst = round2(out.cgstSgstTaxable * halfRate);
+      out.diffCgst = round2(cgst - out.expectCgst);
+      out.diffSgst = round2(sgst - out.expectSgst);
+      out.expectIgst = round2(txval * rate / 100);
+
+      // The inter-state part must not exceed the taxable value.
+      if (out.igstTaxable > txval + tol(txval)) {
+        out.ok = false;
+        out.severity = 'error';
+        out.failures.push('IGST ' + out.igst + ' implies ' + out.igstTaxable +
+          ' taxable at ' + rate + '%, which is more than the row taxable ' + out.taxable + '.');
+        out.cgstSgstGap = true;
+        return out;
+      }
+      // IGST itself is the rate on the inter-state slice, so it is consistent
+      // by construction; what can be wrong is the CGST/SGST pair. Report the
+      // gap whenever it is not exactly zero: a row that mixes heads is the one
+      // place a summary drifts from its invoices, and the user asked to see
+      // that drift even when it is only paise. Only a gap beyond tolerance is
+      // a hard failure.
+      var gapCgst = Math.abs(out.diffCgst);
+      var gapSgst = Math.abs(out.diffSgst);
+      if (gapCgst > 0.0000001 || gapSgst > 0.0000001) {
+        out.cgstSgstGap = true;
+        var msg = 'CGST/SGST gap: on the remaining taxable ' + out.cgstSgstTaxable +
+          ' at ' + (rate / 2) + '%, expected CGST ' + out.expectCgst + ' and SGST ' + out.expectSgst +
+          ', given ' + out.cgst + ' and ' + out.sgst +
+          ' (CGST ' + (out.diffCgst > 0 ? '+' : '') + out.diffCgst +
+          ', SGST ' + (out.diffSgst > 0 ? '+' : '') + out.diffSgst + ').';
+        out.severity = 'warning';
+        if (gapCgst > tol() || gapSgst > tol()) {
+          out.ok = false;
+          out.severity = 'error';
+          msg += ' Larger than rounding allows for a summary row.';
+        } else {
+          msg += ' Within rounding for a summary row; worth a glance, not a defect.';
+        }
+        out.failures.push(msg);
+      }
+      return out;
+    }
+
+    // No tax heads at all on a rated row: only worth flagging if the rate
+    // implies tax should have been charged.
+    out.mode = 'none';
+    out.expectIgst = round2(txval * rate / 100);
+    if (out.expectIgst > 0.5) {
+      // No heads at all on a rated row: the tax is missing, which is a
+      // finding but not a contradiction, so it is listed to check.
+      out.severity = 'warning';
+      out.failures.push('No tax on a row of ' + out.taxable + ' at ' + rate + '%.');
+    }
+    return out;
+  }
+
+  function checkHsnRates(output) {
+    var rows = [];
+    var list = [];
+    if (output.hsn && isPlainObject(output.hsn)) {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+        asArray(output.hsn[arrKey]).forEach(function (row, i) {
+          if (!isPlainObject(row)) return;
+          rows.push(1);
+          var r = checkHsnRate(row);
+          if (r.ok && r.severity !== 'warning') return;
+          list.push({
+            severity: r.severity,
+            table: arrKey,
+            index: i,
+            path: '$.hsn.' + arrKey + '[' + i + ']',
+            code: row.hsn_sc === undefined || row.hsn_sc === null ? '' : String(row.hsn_sc),
+            uqc: row.uqc || '',
+            desc: row.desc || row.user_desc || '',
+            mode: r.mode,
+            cgstSgstGap: r.cgstSgstGap,
+            taxable: r.taxable,
+            rate: r.rate,
+            igst: r.igst, cgst: r.cgst, sgst: r.sgst, cess: r.cess,
+            expectIgst: r.expectIgst,
+            expectCgst: r.expectCgst,
+            expectSgst: r.expectSgst,
+            diffIgst: r.diffIgst,
+            diffCgst: r.diffCgst,
+            diffSgst: r.diffSgst,
+            igstTaxable: r.igstTaxable,
+            cgstSgstTaxable: r.cgstSgstTaxable,
+            failures: r.failures
+          });
+        });
+      });
+    }
+    return {
+      scanned: rows.length,
+      rows: list,
+      count: list.length,
+      errorCount: list.filter(function (x) { return x.severity === 'error'; }).length,
+      warningCount: list.filter(function (x) { return x.severity === 'warning'; }).length
+    };
   }
 
   function checkHsn(checks, options, output) {
@@ -3368,6 +3582,9 @@
     var checks = defaultChecks(options);
     checks.duplicatePolicy = ctx.duplicatePolicy;
     var hsnCheck = checkHsn(checks, options, output);
+    // Rate check runs on its own switch so a user can keep the structural HSN
+    // checks without re-testing every row's arithmetic.
+    var hsnRateCheck = checks.hsnRate ? checkHsnRates(output) : { scanned: 0, rows: [], count: 0, errorCount: 0, warningCount: 0 };
     var docCoverage = documentCoverage(checks, output);
     var recon = reconciliation(checks, output);
     var dupes = duplicateDocuments(checks, output);
@@ -3550,6 +3767,7 @@
       checks: {
         settings: checks,
         hsn: hsnCheck,
+        hsnRate: hsnRateCheck,
         documents: docCoverage,
         reconciliation: recon,
         duplicates: dupesFound
@@ -3600,6 +3818,7 @@
     };
 
     var checksClear = (!checks.hsn || hsnCheck.invalidCount === 0) &&
+      (!checks.hsnRate || hsnRateCheck.errorCount === 0) &&
       (!checks.documents || docCoverage.missing.length === 0) &&
       (!checks.reconcile || checks.reconciled) &&
       (!checks.duplicates || dupes.count === 0);

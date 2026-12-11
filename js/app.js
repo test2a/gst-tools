@@ -485,7 +485,7 @@
     var tabs = [
       { key: 'overview', label: 'Overview', icon: 'grid', count: report.files.length },
       { key: 'sections', label: 'Section explorer', icon: 'table', count: report.sections.length },
-      { key: 'checks', label: 'Checks', icon: 'scale', count: (report.checks.hsn.invalidCount || 0) + (report.checks.documents.missing ? report.checks.documents.missing.length : 0) + (report.checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing; }).length) + (report.checks.duplicates.count || 0) || null },
+      { key: 'checks', label: 'Checks', icon: 'scale', count: (report.checks.hsn.invalidCount || 0) + ((report.checks.hsnRate && report.checks.hsnRate.errorCount) || 0) + (report.checks.documents.missing ? report.checks.documents.missing.length : 0) + (report.checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing; }).length) + (report.checks.duplicates.count || 0) || null },
       { key: 'reconcile', label: 'Reconciliation', icon: 'merge', count: conflicts ? conflicts : null },
       { key: 'output', label: 'Merged output', icon: 'shield', count: errors ? errors : null }
     ];
@@ -1109,7 +1109,7 @@
         '<input class="input turnover" id="optTurnoverValue" type="number" min="0" step="1000" placeholder="Annual turnover in ₹" value="' + attr(settings.turnover || '') + '"' + (settings.turnoverKnown ? '' : ' disabled') + '>' +
         '<label class="chk"><input type="checkbox" id="optAbove5Cr"' + (settings.above5Cr ? ' checked' : '') + '> <span>Above ₹5 Cr</span></label>' +
       '</div>' +
-      '<div class="check-settings">' + checkToggle('hsn') + checkToggle('documents') + checkToggle('reconcile') + checkToggle('duplicates') + '</div>' +
+      '<div class="check-settings">' + checkToggle('hsn') + checkToggle('hsnRate') + checkToggle('documents') + checkToggle('reconcile') + checkToggle('duplicates') + '</div>' +
       '<div class="check-settings">' +
         '<label class="chk"><input type="checkbox" id="optDupDedupe"' + (state.options.duplicatePolicy === 'dedupe' ? ' checked' : '') + '> <span>Identical summary rows are copies (dedupe &amp; sum)</span></label>' +
       '</div>' +
@@ -1146,6 +1146,49 @@
       '<h3>' + icon('file') + 'Document summary (Table 13)</h3>' +
       '<p class="sub">' + (docs.enabled ? (docs.missing.length ? docs.missing.length + ' section(s) have sales or notes but no document range.' : 'Every section with documents has a matching Table 13 range.') : 'Disabled.') + '</p>' +
       (docsRows ? '<div class="table-wrap mini"><table><thead><tr><th>Section</th><th>Status</th><th>Expected doc_num</th></tr></thead><tbody>' + docsRows + '</tbody></table></div>' : '') +
+      '</div>';
+
+    // ---- HSN rate check ----
+    var rate = c.hsnRate || { rows: [], count: 0, errorCount: 0, warningCount: 0, scanned: 0 };
+    var rateRows = (rate.rows || []).map(function (r) {
+      var where = esc(r.code || '(blank)') + (r.uqc ? ' <span class="faint">' + esc(r.uqc) + '</span>' : '') +
+        ' <span class="faint" style="font-size:10.5px">' + esc(r.table) + '[' + r.index + ']</span>';
+      var work = '';
+      if (r.mode === 'mixed') {
+        work = 'IGST ' + money(r.igst) + ' &divide; ' + r.rate + '% = <b>' + money(r.igstTaxable) + '</b> taxable inter-state; ' +
+          'rest <b>' + money(r.cgstSgstTaxable) + '</b> intra-state at ' + (r.rate / 2) + '% &rarr; ' +
+          'CGST ' + money(r.expectCgst) + ' / SGST ' + money(r.expectSgst) +
+          ' (given ' + money(r.cgst) + ' / ' + money(r.sgst) + ')';
+      } else if (r.mode === 'igst') {
+        work = 'taxable ' + money(r.taxable) + ' &times; ' + r.rate + '% = ' + money(r.expectIgst) + ' (given ' + money(r.igst) + ')';
+      } else if (r.mode === 'cgst_sgst') {
+        work = 'taxable ' + money(r.taxable) + ' &times; ' + (r.rate / 2) + '% = ' + money(r.expectCgst) + ' each (given ' + money(r.cgst) + ' / ' + money(r.sgst) + ')';
+      }
+      return '<tr class="' + (r.severity === 'error' ? 'row-bad' : '') + '">' +
+        '<td>' + where + '</td>' +
+        '<td class="num">' + money(r.taxable) + '</td>' +
+        '<td class="num">' + esc(r.rate) + '%</td>' +
+        '<td>' + work + (r.failures && r.failures[0]
+          ? '<div class="faint" style="font-size:10.5px;margin-top:3px">' +
+            (r.cgstSgstGap
+              ? 'CGST/SGST gap: expected ' + money(r.expectCgst) + ' each, given ' + money(r.cgst) +
+                ' (CGST ' + (r.diffCgst > 0 ? '+' : '') + money(r.diffCgst) + ', SGST ' + (r.diffSgst > 0 ? '+' : '') + money(r.diffSgst) + '). ' +
+                (r.severity === 'error' ? 'Larger than a summary can round away.' : 'Within rounding for a summary row; worth a glance.')
+              : esc(r.failures[0]))
+            + '</div>'
+          : '') + '</td>' +
+        '<td>' + (r.severity === 'error' ? statusPill('warn', 'off') : statusPill('info', 'check')) + '</td>' +
+        '</tr>';
+    }).join('');
+    var rateCard = '<div class="check-card full' + (rate.errorCount ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('code') + 'HSN / SAC rate check ' +
+        (rate.errorCount ? statusPill('warn', rate.errorCount + ' off') : rate.warningCount ? statusPill('info', rate.warningCount + ' to check') : statusPill('ok', 'consistent')) +
+      '</h3>' +
+      '<p class="sub">' + (rate.enabled === false ? 'Disabled.' :
+        'Each HSN row is re-costed from its own rate: IGST against taxable &times; rate, CGST and SGST against half of it. ' +
+        'A row with both IGST and CGST/SGST is split first &mdash; IGST &divide; rate gives the inter-state taxable, the rest is intra-state &mdash; and the CGST/SGST gap is shown. ' +
+        rate.scanned + ' rows scanned.') + '</p>' +
+      (rateRows ? '<div class="table-wrap mini"><table><thead><tr><th>HSN / SAC</th><th class="num">Taxable</th><th class="num">Rate</th><th>The working</th><th></th></tr></thead><tbody>' + rateRows + '</tbody></table></div>' : '') +
       '</div>';
 
     // ---- Reconciliation ----
@@ -1221,7 +1264,7 @@
       (dupRows ? '<div class="table-wrap mini"><table><thead><tr><th>Type</th><th>Number</th><th>Recipient / POS</th><th class="num">Value</th><th>Resolve</th></tr></thead><tbody>' + dupRows + '</tbody></table></div>' : '') +
       '</div>';
 
-    var cards = '<div class="check-grid">' + settingsCard + hsnCard + docsCard + reconCard + dupCard + '</div>';
+    var cards = '<div class="check-grid">' + settingsCard + hsnCard + rateCard + docsCard + reconCard + dupCard + '</div>';
 
     var editSection = state.section && SECTION_BY_KEY[state.section] && out[state.section] !== undefined
       ? SECTION_BY_KEY[state.section] : null;
@@ -1333,6 +1376,7 @@
     var checks = report.checks;
     var checkItems = 0;
     if (checks.hsn.enabled) checkItems += checks.hsn.invalidCount || 0;
+    if (checks.hsnRate && checks.hsnRate.enabled !== false) checkItems += checks.hsnRate.errorCount || 0;
     if (checks.documents.enabled) checkItems += (checks.documents.missing || []).length;
     if (checks.reconciliation.enabled) checkItems += checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing && g.ledger.taxable !== 0; }).length;
     if (checks.duplicates.enabled) checkItems += checks.duplicates.count || 0;

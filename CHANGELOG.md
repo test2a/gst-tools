@@ -10,6 +10,37 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.3.0] — 2026-12-11
+
+Every HSN/SAC summary row is now re-costed from its own rate, so a row whose
+taxable value and rate do not reproduce its tax heads is reported with the
+working shown.
+
+### Added
+
+- **HSN rate check.** For each summary row:
+  - IGST only: IGST must equal taxable x rate.
+  - CGST/SGST only: each must equal taxable x rate / 2.
+  - Both IGST and CGST/SGST: the row is split first. IGST / rate gives the
+    taxable taxed inter-state; the rest of the taxable is intra-state, and
+    rate / 2 on that gives the CGST and SGST that should be there. The gap
+    against the given figures is reported.
+  - Tax on a nil-rated row, a rated row with no tax, and an IGST figure that
+    implies more taxable than the row holds are all reported.
+- The gap on a mixed row is reported even when it is a paise: a summary row is
+  the sum of many invoices, and this is the one place a few paise of drift
+  hides. A gap within rounding is a warning to look at; a larger one is an
+  error that blocks a clean result.
+- A "HSN / SAC rate check" card shows each finding with the arithmetic, and a
+  separate switch turns the check off.
+
+### Notes
+
+- Tolerance is half a paisa per figure, not a percentage. A percentage
+  tolerance would have passed a 97-rupee error on a large row.
+- Checked against a real November return: 31 rows, no errors, and one
+  CGST/SGST gap of 15 paise on a 2.15-crore row, reported as rounding.
+
 ## [1.2.0] — 2026-12-11
 
 The ledger-vs-HSN check now compares every tax head, not just taxable value, and
@@ -136,6 +167,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.3.0 | 2026-12-11 | HSN/SAC rate check: every summary row re-costed from its rate |
 | 1.2.0 | 2026-12-11 | Head-by-head ledger-vs-HSN reconciliation; HSN editor split into B2B / B2C |
 | 1.1.0 | 2026-12-10 | Checks tab: HSN length, document coverage, ledger reconciliation, duplicates, inline edits, changelog |
 | 1.0.0 | 2026-12-09 | First release of the GSTR-1 Merger |

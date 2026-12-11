@@ -706,6 +706,92 @@ test('removing a duplicate keeps the output valid and does not drop data', funct
 });
 
 // ---------------------------------------------------------------------------
+// HSN rate check
+// ---------------------------------------------------------------------------
+function rateOf(row) {
+  var f = base({ hsn: { hsn_b2b: [Object.assign({ hsn_sc: '85071000', rt: 18, uqc: 'PCS', qty: 1, num: 1,
+    iamt: 0, camt: 0, samt: 0, csamt: 0 }, row)] } });
+  var c = C.mergeFiles([{ name: 'a.json', json: f }], {}).report.checks.hsnRate;
+  return c.rows[0] || { severity: 'ok' };
+}
+
+test('HSN rate: IGST only ties when it equals taxable x rate', function () {
+  assert.strictEqual(rateOf({ txval: 1000, iamt: 180 }).severity, 'ok');
+  var bad = rateOf({ txval: 1000, iamt: 150 });
+  assert.strictEqual(bad.severity, 'error');
+  assert.strictEqual(bad.mode, 'igst');
+  assert.strictEqual(bad.expectIgst, 180);
+  assert.strictEqual(bad.diffIgst, -30);
+});
+
+test('HSN rate: CGST/SGST tie to half the rate each', function () {
+  assert.strictEqual(rateOf({ txval: 1000, camt: 90, samt: 90 }).severity, 'ok');
+  var low = rateOf({ txval: 1000, camt: 80, samt: 80 });
+  assert.strictEqual(low.severity, 'error');
+  assert.strictEqual(low.mode, 'cgst_sgst');
+  assert.strictEqual(low.expectCgst, 90);
+  var lopsided = rateOf({ txval: 1000, camt: 100, samt: 80 });
+  assert.strictEqual(lopsided.severity, 'error');
+});
+
+test('HSN rate: a row with IGST and CGST/SGST is split before costing', function () {
+  // 54 IGST at 18% covers 300 taxable; the remaining 200 is intra at 9+9.
+  assert.strictEqual(rateOf({ txval: 500, iamt: 54, camt: 18, samt: 18 }).severity, 'ok');
+  // Read the working off a row that does fail, so the split is visible.
+  var shown = rateOf({ txval: 500, iamt: 54, camt: 12, samt: 12 });
+  assert.strictEqual(shown.mode, 'mixed');
+  assert.strictEqual(shown.igstTaxable, 300);
+  assert.strictEqual(shown.cgstSgstTaxable, 200);
+  assert.strictEqual(shown.expectCgst, 18);
+});
+
+test('HSN rate: the CGST/SGST gap on a mixed row is reported', function () {
+  var off = rateOf({ txval: 500, iamt: 54, camt: 17.5, samt: 17.5 });
+  assert.strictEqual(off.cgstSgstGap, true);
+  assert.strictEqual(off.severity, 'warning', 'a paise gap is a warning');
+  assert.strictEqual(off.diffCgst, -0.5);
+  assert.ok(off.failures[0].indexOf('CGST/SGST gap') === 0);
+
+  var large = rateOf({ txval: 500, iamt: 54, camt: 12, samt: 12 });
+  assert.strictEqual(large.severity, 'error', 'a 6-rupee gap is an error');
+});
+
+test('HSN rate: IGST larger than the row taxable is caught', function () {
+  var r = rateOf({ txval: 100, iamt: 50, camt: 1, samt: 1 });
+  assert.strictEqual(r.severity, 'error');
+  assert.ok(r.igstTaxable > 100);
+});
+
+test('HSN rate: a doubled-tax row is an error, a genuine split is not', function () {
+  // The validator's row: full 18% in IGST plus 9%+9% on the same taxable.
+  var doubled = rateOf({ txval: 21579102.98, iamt: 3884238.54, camt: 1942119.27, samt: 1942119.27 });
+  assert.strictEqual(doubled.severity, 'error');
+  // The source row: heads add to 18% overall, with a 15-paise residue.
+  var source = rateOf({ txval: 21579102.98, iamt: 8647.34, camt: 1937795.45, samt: 1937795.45 });
+  assert.strictEqual(source.severity, 'warning');
+  assert.ok(Math.abs(source.diffCgst) < 0.2);
+});
+
+test('HSN rate: nil and exempt rows carry no tax', function () {
+  assert.strictEqual(rateOf({ txval: 0, rt: 0 }).severity, 'ok');
+  assert.strictEqual(rateOf({ txval: 500, rt: 0 }).severity, 'warning');
+  var taxed = rateOf({ txval: 0, rt: 0, iamt: 90 });
+  assert.strictEqual(taxed.severity, 'error');
+});
+
+test('HSN rate: only errors block, warnings are listed', function () {
+  var f = base({ hsn: { hsn_b2b: [
+    { hsn_sc: '85071000', rt: 18, txval: 500, iamt: 54, camt: 17.5, samt: 17.5, csamt: 0, uqc: 'PCS', qty: 1, num: 1 }
+  ] } });
+  var c = C.mergeFiles([{ name: 'a.json', json: f }], {}).report.checks.hsnRate;
+  assert.strictEqual(c.errorCount, 0);
+  assert.strictEqual(c.warningCount, 1);
+  assert.strictEqual(c.count, 1);
+  var off = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnRate: false } });
+  assert.strictEqual(off.report.checks.hsnRate.count, 0, 'the check can be switched off');
+});
+
+// ---------------------------------------------------------------------------
 var failed = 0;
 tests.forEach(function (t) {
   try {

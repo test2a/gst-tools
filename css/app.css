@@ -2062,3 +2062,6 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
   .edit-sub-head { flex-direction: column; gap: 4px; }
   .edit-sub-head h3 { font-size: 13px; }
 }
+
+/* Section switcher: a section with no rows is shown but not selectable-looking */
+.mini-tab.is-empty { opacity: .45; }

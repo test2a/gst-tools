@@ -485,6 +485,7 @@
     var tabs = [
       { key: 'overview', label: 'Overview', icon: 'grid', count: report.files.length },
       { key: 'sections', label: 'Section explorer', icon: 'table', count: report.sections.length },
+      { key: 'edit', label: 'Edit', icon: 'table', count: null },
       { key: 'checks', label: 'Checks', icon: 'scale', count: (report.checks.hsn.invalidCount || 0) + ((report.checks.hsnRate && report.checks.hsnRate.errorCount) || 0) + (report.checks.documents.missing ? report.checks.documents.missing.length : 0) + (report.checks.reconciliation.groups.filter(function (g) { return !g.balanced && !g.hsnMissing; }).length) + (report.checks.duplicates.count || 0) || null },
       { key: 'reconcile', label: 'Reconciliation', icon: 'merge', count: conflicts ? conflicts : null },
       { key: 'output', label: 'Merged output', icon: 'shield', count: errors ? errors : null }
@@ -509,6 +510,7 @@
     else if (state.tab === 'checks') renderChecks(result, el);
     else if (state.tab === 'reconcile') renderReconcile(result, el);
     else if (state.tab === 'output') renderOutput(result, el);
+    else if (state.tab === 'edit') renderEdit(result, el);
     else renderOverview(result, el);
   }
 
@@ -1091,6 +1093,38 @@
       (blocks || '<p class="empty-state">No editable rows.</p>');
   }
 
+  // The editing panel used to live at the bottom of the Checks tab, several
+  // thousand pixels down, so nobody could find it. It is now its own tab, and
+  // every section can be reached from it directly.
+  function renderEdit(result, el) {
+    var out = state.result.output;
+    var report = result.report;
+    var editSection = state.section && SECTION_BY_KEY[state.section] && out[state.section] !== undefined
+      ? SECTION_BY_KEY[state.section] : null;
+    if (!editSection) {
+      var firstWithData = Object.keys(out).filter(function (k) { return SECTION_BY_KEY[k]; })[0];
+      editSection = firstWithData ? SECTION_BY_KEY[firstWithData] : null;
+    }
+    var switcher = report.sections.map(function (sr) {
+      var hasData = out[sr.key] !== undefined;
+      return '<button class="mini-tab' + (sr.key === editSection.key ? ' active' : '') + (hasData ? '' : ' is-empty') +
+        '" data-action="section" data-key="' + attr(sr.key) + '"' + (hasData ? '' : ' title="No rows in this return"') + '>' +
+        esc(sr.short) + '</button>';
+    }).join('');
+    var totalEdited = Object.keys(state.overrides || {}).length;
+    el.innerHTML =
+      '<div class="panel-head"><div><h2>Edit the merged return</h2>' +
+        '<p>Choose a section, then change any value. Edits are re-validated immediately and recorded in the report.</p></div>' +
+        '<div class="panel-actions">' + (totalEdited
+          ? '<span class="status info">' + totalEdited + ' edited</span>' +
+            '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>'
+          : '') + '</div></div>' +
+      '<div class="edit-switch">' + switcher + '</div>' +
+      (editSection
+        ? renderEditable(editSection, out[editSection.key])
+        : '<p class="empty-state">Nothing to edit yet. Add files first.</p>');
+  }
+
   function renderChecks(result, el) {
     var report = result.report;
     var c = report.checks;
@@ -1266,20 +1300,6 @@
 
     var cards = '<div class="check-grid">' + settingsCard + hsnCard + rateCard + docsCard + reconCard + dupCard + '</div>';
 
-    var editSection = state.section && SECTION_BY_KEY[state.section] && out[state.section] !== undefined
-      ? SECTION_BY_KEY[state.section] : null;
-    if (!editSection) {
-      var firstWithData = Object.keys(out).filter(function (k) { return SECTION_BY_KEY[k]; })[0];
-      editSection = firstWithData ? SECTION_BY_KEY[firstWithData] : null;
-    }
-    var editPanel = '';
-    if (editSection) {
-      var switcher = report.sections.map(function (sr) {
-        return '<button class="mini-tab' + (sr.key === editSection.key ? ' active' : '') + '" data-action="section" data-key="' + attr(sr.key) + '">' + esc(sr.short) + '</button>';
-      }).join('');
-      editPanel = '<div class="edit-switch">' + switcher + '</div>' + renderEditable(editSection, out[editSection.key]);
-    }
-
     var items = checkSummary(report);
     el.innerHTML =
       '<div class="panel-head"><div><h2>Checks &amp; reconciliation</h2>' +
@@ -1288,7 +1308,7 @@
           '<button class="btn btn-secondary btn-sm" data-action="toggle-all-checks" data-on="0">' + icon('x') + 'Disable all checks</button>' +
           '<button class="btn btn-ghost btn-sm" data-action="toggle-all-checks" data-on="1">' + icon('check') + 'Enable all</button>' +
         '</div></div>' +
-      cards + editPanel;
+      cards;
   }
 
   function renderOutput(result, el) {

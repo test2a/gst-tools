@@ -10,6 +10,24 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.5.0] — 2026-12-11
+
+Editing the merged return is now its own tab. It was reachable before, but only
+at the bottom of the Checks tab, roughly three thousand pixels down a five
+thousand pixel page, with nothing on the page pointing to it.
+
+### Added
+
+- An **Edit** tab that opens straight onto the section switcher (B2B, B2C,
+  CDNR, B2CS, HSN and the rest), so every field is two clicks away.
+- Sections with no rows in the current return are dimmed rather than shown as
+  if they hold data.
+
+### Note
+
+- Editing was never missing: B2B exposed 48 fields, CDNR 15 and B2CS 9 on the
+  demo. The problem was discovery, not capability.
+
 ## [1.4.0] — 2026-12-11
 
 The ledger totals in the HSN reconciliation now settle credit and debit notes
@@ -191,6 +209,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.5.0 | 2026-12-11 | Edit is its own tab; the editor was buried on the Checks tab |
 | 1.4.0 | 2026-12-11 | Credit notes netted in ledger-vs-HSN, so a clean return ties |
 | 1.3.0 | 2026-12-11 | HSN/SAC rate check: every summary row re-costed from its rate |
 | 1.2.0 | 2026-12-11 | Head-by-head ledger-vs-HSN reconciliation; HSN editor split into B2B / B2C |

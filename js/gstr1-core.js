@@ -2780,14 +2780,23 @@
     };
   }
 
+  // Sums the money heads of one ledger section for the HSN reconciliation.
+  // Values are coerced with numOrZero because a merged file mixes JSON numbers
+  // and numeric strings ("1234.56") and a strict typeof check silently drops
+  // the string half of either. Invoice value is only taken from document-level
+  // rows (invoices, credit / debit notes) so item rows cannot double-count it.
   function sumTaxOf(value) {
-    var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+    var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0, invoiceValue: 0, documents: 0 };
     walkObjects(value, function (obj) {
-      if (typeof obj.txval === 'number') o.taxable += obj.txval;
-      if (typeof obj.iamt === 'number') o.igst += obj.iamt;
-      if (typeof obj.camt === 'number') o.cgst += obj.camt;
-      if (typeof obj.samt === 'number') o.sgst += obj.samt;
-      if (typeof obj.csamt === 'number') o.cess += obj.csamt;
+      o.taxable += numOrZero(obj.txval);
+      o.igst += numOrZero(obj.iamt);
+      o.cgst += numOrZero(obj.camt);
+      o.sgst += numOrZero(obj.samt);
+      o.cess += numOrZero(obj.csamt);
+      if (obj.inum !== undefined || obj.nt_num !== undefined) {
+        o.invoiceValue += numOrZero(obj.val);
+        o.documents += 1;
+      }
     }, '');
     return o;
   }
@@ -2907,16 +2916,46 @@
     }
   ];
 
+  // The heads reconciled between the ledger tables and the HSN summary. The HSN
+  // summary has no invoice-value column at all, so invoice value is reported
+  // but marked not comparable: it can never be a reconciliation failure.
+  var RECON_HEADS = [
+    {
+      key: 'invoiceValue',
+      label: 'Invoice value',
+      ledgerField: 'invoiceValue',
+      notComparable: true,
+      reason: 'The HSN/SAC summary carries no invoice value, so this head is shown for reference only.'
+    },
+    { key: 'taxable', label: 'Taxable value', ledgerField: 'taxable' },
+    { key: 'igst', label: 'IGST', ledgerField: 'igst' },
+    { key: 'cgst', label: 'CGST', ledgerField: 'cgst' },
+    { key: 'sgst', label: 'SGST', ledgerField: 'sgst' },
+    { key: 'cess', label: 'Cess', ledgerField: 'cess' }
+  ];
+
+  function sumLedgerOf(output, sections) {
+    var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0, invoiceValue: 0, documents: 0 };
+    sections.forEach(function (k) {
+      if (output[k] === undefined) return;
+      var t = sumTaxOf(output[k]);
+      o.taxable += t.taxable;
+      o.igst += t.igst;
+      o.cgst += t.cgst;
+      o.sgst += t.sgst;
+      o.cess += t.cess;
+      o.invoiceValue += t.invoiceValue;
+      o.documents += t.documents;
+    });
+    Object.keys(o).forEach(function (k) { o[k] = round2(o[k]); });
+    return o;
+  }
+
   function reconciliation(checks, output) {
     var hsn = output.hsn || {};
-    var out = { enabled: checks.reconcile, groups: [] };
+    var out = { enabled: checks.reconcile, heads: RECON_HEADS, groups: [] };
     RECON_GROUPS.forEach(function (g) {
-      var ledger = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
-      g.ledger.forEach(function (k) {
-        if (output[k] === undefined) return;
-        var t = sumTaxOf(output[k]);
-        ledger.taxable += t.taxable; ledger.igst += t.igst; ledger.cgst += t.cgst; ledger.sgst += t.sgst; ledger.cess += t.cess;
-      });
+      var ledger = sumLedgerOf(output, g.ledger);
       var hsnTot = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
       g.hsn.forEach(function (arrKey) {
         asArray(hsn[arrKey]).forEach(function (row) {
@@ -2928,18 +2967,44 @@
           hsnTot.cess += numOrZero(row.csamt);
         });
       });
+      ['taxable', 'igst', 'cgst', 'sgst', 'cess'].forEach(function (k) { hsnTot[k] = round2(hsnTot[k]); });
+
       var hsnPresent = g.hsn.some(function (k) { return hsn[k] !== undefined; });
-      var diff = {
-        taxable: round2(hsnTot.taxable - ledger.taxable),
-        igst: round2(hsnTot.igst - ledger.igst),
-        cgst: round2(hsnTot.cgst - ledger.cgst),
-        sgst: round2(hsnTot.sgst - ledger.sgst),
-        cess: round2(hsnTot.cess - ledger.cess)
-      };
-      // Only taxable value must tie. HSN rows may carry the tax under a different
-      // head (IGST vs CGST/SGST), so tax components are reported, not enforced.
       var tolerance = 1;
-      var balanced = hsnPresent && Math.abs(diff.taxable) <= tolerance;
+      var heads = {};
+      var failing = [];
+      RECON_HEADS.forEach(function (h) {
+        var lv = numOrZero(ledger[h.key]);
+        if (h.notComparable) {
+          // Reported for reference only; never a finding. The HSN side is null
+          // rather than a derived "taxable + tax" figure, which would turn a
+          // real taxable gap into a second, meaningless invoice-value failure.
+          heads[h.key] = {
+            label: h.label, ledger: lv, hsn: null, diff: null, ok: true,
+            empty: lv === 0, notComparable: true, reason: h.reason || ''
+          };
+          return;
+        }
+        var hv = numOrZero(hsnTot[h.key]);
+        var d = round2(hv - lv);
+        var ok = Math.abs(d) <= tolerance;
+        // Heads that are zero on both sides (no cess, no IGST in an intra-state
+        // return) are not findings.
+        var empty = lv === 0 && hv === 0;
+        heads[h.key] = { label: h.label, ledger: lv, hsn: hv, diff: d, ok: empty || ok, empty: empty, notComparable: false };
+        if (!empty && !ok) failing.push(h.label);
+      });
+
+      var balanced = hsnPresent && failing.length === 0;
+      // Flat per-head maps for the comparable heads only, so consumers that
+      // read group.hsn / group.diff directly never see a phantom invoice value.
+      var compared = { ledger: {}, hsn: {}, diff: {} };
+      RECON_HEADS.forEach(function (h) {
+        if (h.notComparable) return;
+        compared.ledger[h.key] = heads[h.key].ledger;
+        compared.hsn[h.key] = heads[h.key].hsn;
+        compared.diff[h.key] = heads[h.key].diff;
+      });
       out.groups.push({
         id: g.id,
         label: g.label,
@@ -2948,9 +3013,18 @@
         ledgerSections: g.ledger,
         hsnSections: g.hsn,
         hsnPresent: hsnPresent,
-        ledger: { taxable: round2(ledger.taxable), igst: round2(ledger.igst), cgst: round2(ledger.cgst), sgst: round2(ledger.sgst), cess: round2(ledger.cess) },
-        hsn: { taxable: round2(hsnTot.taxable), igst: round2(hsnTot.igst), cgst: round2(hsnTot.cgst), sgst: round2(hsnTot.sgst), cess: round2(hsnTot.cess) },
-        diff: diff,
+        // No HSN figure exists for the invoice-value head, so hsn.invoiceValue
+        // stays null instead of pretending "taxable + tax" is one.
+        hsnInvoiceBasis: null,
+        ledger: { taxable: ledger.taxable, igst: ledger.igst, cgst: ledger.cgst, sgst: ledger.sgst, cess: ledger.cess, invoiceValue: ledger.invoiceValue },
+        hsn: { taxable: hsnTot.taxable, igst: hsnTot.igst, cgst: hsnTot.cgst, sgst: hsnTot.sgst, cess: hsnTot.cess, invoiceValue: null },
+        diff: {
+          taxable: heads.taxable.diff, igst: heads.igst.diff, cgst: heads.cgst.diff,
+          sgst: heads.sgst.diff, cess: heads.cess.diff, invoiceValue: null
+        },
+        compared: compared,
+        heads: heads,
+        failingHeads: failing,
         balanced: balanced,
         hsnMissing: !hsnPresent && ledger.taxable > 0,
         balanced_or_missing: balanced || (!hsnPresent && ledger.taxable === 0)

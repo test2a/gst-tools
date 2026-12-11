@@ -189,8 +189,8 @@ test('b2b + cdnr equal to hsn_b2b balances the registered group', function () {
   var f = base({
     b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
     cdnr: [cdnrGroup(CTIN, 'CN-001', 100, '29')],
-    // ledger = b2b (1000) + cdnr (100) = 1100
-    hsn: { hsn_b2b: [hsnRow('998314', 1100, { iamt: 180 })] }
+    // ledger = b2b (1000, IGST 180) + cdnr (100, IGST 30) = 1100 / 210
+    hsn: { hsn_b2b: [hsnRow('998314', 1100, { iamt: 210 })] }
   });
   var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
   assert.strictEqual(g.ledger.taxable, 1000 + 100, 'ledger = b2b + cdnr');

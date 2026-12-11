@@ -185,17 +185,29 @@ test('exp present without a doc_num 1/8 range is flagged', function () {
 // ---------------------------------------------------------------------------
 // Reconciliation
 // ---------------------------------------------------------------------------
-test('b2b + cdnr equal to hsn_b2b balances the registered group', function () {
+test('b2b less credit notes ties to hsn_b2b in the registered group', function () {
   var f = base({
     b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
     cdnr: [cdnrGroup(CTIN, 'CN-001', 100, '29')],
-    // ledger = b2b (1000, IGST 180) + cdnr (100, IGST 30) = 1100 / 210
+    // A credit note reverses a supply already on the ledger, and the HSN
+    // summary is net: b2b 1000 - note 100 = 900, IGST 180 - 30 = 150.
+    hsn: { hsn_b2b: [hsnRow('998314', 900, { iamt: 150 })] }
+  });
+  var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
+  assert.strictEqual(g.ledger.taxable, 1000 - 100, 'ledger = b2b less credit notes');
+  assert.ok(g.balanced, 'netting the credit note makes the group tie');
+  assert.strictEqual(g.diff.taxable, 0);
+});
+
+test('a debit note adds to the registered ledger', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'INV-001', 1000, '29', 18, 180)],
+    cdnr: [cdnrGroup(CTIN, 'DN-001', 100, '29', 'D')],
     hsn: { hsn_b2b: [hsnRow('998314', 1100, { iamt: 210 })] }
   });
   var g = reconGroup(C.mergeFiles([{ name: 'a.json', json: f }], {}), 'registered');
-  assert.strictEqual(g.ledger.taxable, 1000 + 100, 'ledger = b2b + cdnr');
+  assert.strictEqual(g.ledger.taxable, 1000 + 100);
   assert.ok(g.balanced);
-  assert.strictEqual(g.diff.taxable, 0);
 });
 
 test('a 200 taxable mismatch yields diff.taxable -200 and unbalanced', function () {

@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.3.0';
+  var APP_VERSION = '1.4.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -3148,11 +3148,57 @@
     { key: 'cess', label: 'Cess', ledgerField: 'cess' }
   ];
 
+  // The HSN summary is NET of credit notes: a credit note reverses a supply
+  // already reported, so the HSN figure for the period is what remains. A
+  // debit note adds to it. Summing CDNR on the same side as the invoices
+  // therefore compares an unsettled ledger with a settled HSN table and
+  // manufactures a difference equal to twice the notes.
+  //
+  // Credit notes in CDNR carry ntty 'C', debit notes 'D'. Notes in CDNUR are
+  // always credit in the upload shape, so only 'D' is treated as additive.
+  function noteSign(node) {
+    if (!isPlainObject(node)) return 1;
+    var ntty = node.ntty === undefined || node.ntty === null ? '' : String(node.ntty).toUpperCase();
+    return ntty === 'C' ? -1 : 1;
+  }
+
+  // The tax lives on the line (itm_det) while ntty lives on the note that
+  // holds it, so the walk must carry the sign down from the note.
+  function sumSignedOf(value, signOf) {
+    var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0, invoiceValue: 0, documents: 0 };
+    function walk(node, inheritedSign) {
+      if (Array.isArray(node)) {
+        node.forEach(function (child) { walk(child, inheritedSign); });
+        return;
+      }
+      if (!isPlainObject(node)) return;
+      // A note sets the sign for everything beneath it.
+      var sign = node.ntty === undefined ? inheritedSign : signOf(node);
+      if (typeof node.txval === 'number' || typeof node.iamt === 'number' ||
+          typeof node.camt === 'number' || typeof node.samt === 'number' ||
+          typeof node.csamt === 'number') {
+        o.taxable += sign * numOrZero(node.txval);
+        o.igst += sign * numOrZero(node.iamt);
+        o.cgst += sign * numOrZero(node.camt);
+        o.sgst += sign * numOrZero(node.samt);
+        o.cess += sign * numOrZero(node.csamt);
+      }
+      Object.keys(node).forEach(function (k) {
+        var v = node[k];
+        if (Array.isArray(v) || isPlainObject(v)) walk(v, sign);
+      });
+    }
+    walk(value, 1);
+    return o;
+  }
+
   function sumLedgerOf(output, sections) {
     var o = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0, invoiceValue: 0, documents: 0 };
     sections.forEach(function (k) {
       if (output[k] === undefined) return;
-      var t = sumTaxOf(output[k]);
+      // Notes are signed. Everything else — invoices, B2CS rows — is positive.
+      var isNote = k.indexOf('cdnr') === 0 || k.indexOf('cdnur') === 0;
+      var t = isNote ? sumSignedOf(output[k], noteSign) : sumTaxOf(output[k]);
       o.taxable += t.taxable;
       o.igst += t.igst;
       o.cgst += t.cgst;

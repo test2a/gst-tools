@@ -10,6 +10,30 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.4.0] — 2026-12-11
+
+The ledger totals in the HSN reconciliation now settle credit and debit notes
+the way the return does, which makes a clean return tie on every head.
+
+### Fixed
+
+- **Credit notes were added instead of subtracted.** The HSN summary is net of
+  credit notes, because a credit note reverses a supply already reported. The
+  ledger side summed the notes on the same side as the invoices, so every
+  return with a credit note carried a false difference of twice the note
+  value. A November return with seven credit notes showed a 1,24,516 gap that
+  did not exist; with the notes netted, all five heads tie to the paisa.
+- Debit notes now add, as they should.
+- The sign was being lost as well as inverted: `ntty` sits on the note while
+  the tax sits on the note's line items, so the sign never reached the
+  amounts. The walk now carries the sign down from the note.
+
+### Tests
+
+- A credit note now balances against a net HSN row (1,000 less 100 = 900).
+- A debit note adds (1,000 plus 100 = 1,100).
+- Checks suite 52.
+
 ## [1.3.0] — 2026-12-11
 
 Every HSN/SAC summary row is now re-costed from its own rate, so a row whose
@@ -167,6 +191,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.4.0 | 2026-12-11 | Credit notes netted in ledger-vs-HSN, so a clean return ties |
 | 1.3.0 | 2026-12-11 | HSN/SAC rate check: every summary row re-costed from its rate |
 | 1.2.0 | 2026-12-11 | Head-by-head ledger-vs-HSN reconciliation; HSN editor split into B2B / B2C |
 | 1.1.0 | 2026-12-10 | Checks tab: HSN length, document coverage, ledger reconciliation, duplicates, inline edits, changelog |

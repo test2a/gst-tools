@@ -1115,19 +1115,54 @@
 
     // ---- Reconciliation ----
     var recon = c.reconciliation;
+    var HEAD_ORDER = ['taxable', 'igst', 'cgst', 'sgst', 'cess', 'invoiceValue'];
+
+    // One block per group: a summary line per head, so a reader can see at a
+    // glance which head ties and which does not.
     var reconRows = recon.groups.map(function (g) {
-      var ok = g.balanced || g.ledger.taxable === 0;
-      var status = g.balanced ? statusPill('ok', 'balanced') : g.hsnMissing ? statusPill('info', 'no HSN rows in any file') : g.ledger.taxable === 0 ? statusPill('ok', 'nothing to tie') : statusPill('warn', 'mismatch');
-      return '<tr><td><b>' + esc(g.label) + '</b><div class="faint" style="font-size:10.5px">' + esc(g.detail) + '</div></td>' +
-        '<td class="num">' + money(g.ledger.taxable) + '</td>' +
-        '<td class="num">' + (g.hsnPresent ? money(g.hsn.taxable) : '<span class="faint">no HSN rows</span>') + '</td>' +
-        '<td class="num" style="color:' + (ok ? 'var(--green)' : 'var(--rose)') + '">' + (g.diff.taxable > 0 ? '+' : '') + money(g.diff.taxable) + '</td>' +
-        '<td>' + status + '</td></tr>';
+      var okay = g.balanced || (g.ledger && g.ledger.taxable === 0);
+      var status = g.balanced ? statusPill('ok', 'balanced')
+        : g.hsnMissing ? statusPill('info', 'no HSN rows in any file')
+        : (g.ledger && g.ledger.taxable === 0) ? statusPill('ok', 'nothing to tie')
+        : statusPill('warn', 'mismatch');
+
+      var heads = g.heads || {};
+      var headRows = HEAD_ORDER.filter(function (k) { return heads[k]; }).map(function (k) {
+        var h = heads[k];
+        var ref = !!h.notComparable;
+        var failing = !ref && !h.ok;
+        var cls = failing ? 'row-bad' : '';
+        var diffTxt = ref ? '<span class="faint">—</span>'
+          : (h.diff > 0 ? '+' : '') + money(h.diff);
+        return '<tr class="' + cls + '">' +
+          '<td>' + esc(h.label) + (ref ? ' <span class="faint">(reference)</span>' : '') + '</td>' +
+          '<td class="num">' + money(h.ledger || 0) + '</td>' +
+          '<td class="num">' + (h.hsn === null || h.hsn === undefined || !g.hsnPresent ? '<span class="faint">not on HSN</span>' : money(h.hsn)) + '</td>' +
+          '<td class="num" style="color:' + (failing ? 'var(--rose)' : 'inherit') + '">' + diffTxt + '</td>' +
+          '<td>' + (ref ? statusPill('info', 'reference') : h.ok ? statusPill('ok', 'ties') : statusPill('warn', 'off')) + '</td>' +
+          '</tr>';
+      }).join('');
+
+      var failingList = (g.failingHeads || []).join(', ');
+      return '<div class="recon-group">' +
+        '<div class="recon-group-head">' +
+          '<div><b>' + esc(g.label) + '</b>' +
+          '<div class="faint" style="font-size:10.5px">' + esc(g.detail) + '</div></div>' +
+          '<div>' + status +
+            (failingList ? ' <span class="faint" style="font-size:11px">' + esc(failingList) + ' off</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap mini"><table><thead><tr>' +
+          '<th>Head</th><th class="num">Ledger</th><th class="num">HSN / SAC</th><th class="num">Difference</th><th></th>' +
+        '</tr></thead><tbody>' + headRows + '</tbody></table></div>' +
+        '</div>';
     }).join('');
     var reconCard = '<div class="check-card full' + (recon.groups.some(function (g) { return !g.balanced && !g.hsnMissing && g.ledger.taxable !== 0; }) ? ' has-issue' : '') + '">' +
       '<h3>' + icon('merge') + 'Ledger vs HSN reconciliation</h3>' +
-      '<p class="sub">' + (recon.enabled ? 'Taxable value in the ledger tables must tie to the HSN/SAC summary. Tax heads are shown in the Reconciliation tab, where IGST and CGST/SGST splits may legitimately differ.' : 'Disabled.') + '</p>' +
-      (reconRows ? '<div class="table-wrap mini"><table><thead><tr><th>Pair</th><th class="num">Ledger</th><th class="num">HSN</th><th class="num">Difference</th><th></th></tr></thead><tbody>' + reconRows + '</tbody></table></div>' : '') +
+      '<p class="sub">' + (recon.enabled
+        ? 'Every head — taxable value, IGST, CGST, SGST and Cess — in the ledger tables is compared with the HSN/SAC summary. A head ties if it differs by ₹1 or less. Invoice value is shown for reference only, because HSN rows carry no invoice value.'
+        : 'Disabled.') + '</p>' +
+      (reconRows ? reconRows : '') +
       '</div>';
 
     // ---- Duplicates ----

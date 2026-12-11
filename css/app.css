@@ -2017,3 +2017,37 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
   .matrix th:first-child, .matrix td:first-child { min-width: 130px; }
   .path-cell { font-size: 10.5px; }
 }
+
+/* Ledger vs HSN: one block per group, one row per head */
+.recon-group { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.recon-group:first-of-type { border-top: 0; margin-top: 4px; padding-top: 0; }
+.recon-group-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 6px; }
+.recon-group table { font-size: 12px; }
+.recon-group table th { font-weight: 600; }
+.recon-group tr.row-bad td { background: color-mix(in srgb, var(--rose) 8%, transparent); }
+@media (max-width: 560px) {
+  .recon-group-head { flex-direction: column; gap: 4px; }
+  .recon-group table { font-size: 11.5px; }
+}
+
+/* Phones: let the head table fit without sideways scrolling */
+@media (max-width: 560px) {
+  .recon-group .table-wrap.mini { overflow-x: visible; }
+  .recon-group table { table-layout: fixed; width: 100%; }
+  .recon-group table th, .recon-group table td { padding: 6px 4px; }
+  .recon-group table th:nth-child(1), .recon-group table td:nth-child(1) { width: 26%; }
+  .recon-group table th:nth-child(2), .recon-group table td:nth-child(2),
+  .recon-group table th:nth-child(3), .recon-group table td:nth-child(3) { width: 24%; font-size: 11px; }
+  .recon-group table th:nth-child(4), .recon-group table td:nth-child(4) { width: 20%; font-size: 11px; }
+  .recon-group table th:nth-child(5), .recon-group table td:nth-child(5) { display: none; }
+  .recon-group tr.row-bad td:nth-child(1) { border-left: 3px solid var(--rose); }
+}
+
+@media (max-width: 560px) {
+  .recon-group .table-wrap.mini { overflow-x: hidden; }
+  .recon-group table th:nth-child(1), .recon-group table td:nth-child(1) { width: 23%; }
+  .recon-group table th:nth-child(2), .recon-group table td:nth-child(2),
+  .recon-group table th:nth-child(3), .recon-group table td:nth-child(3) { width: 27%; font-size: 10.5px; letter-spacing: -0.1px; }
+  .recon-group table th:nth-child(4), .recon-group table td:nth-child(4) { width: 23%; font-size: 10.5px; letter-spacing: -0.1px; }
+  .recon-group table th, .recon-group table td { padding: 6px 3px; }
+}

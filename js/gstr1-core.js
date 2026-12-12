@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.6.0';
+  var APP_VERSION = '1.7.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -1264,7 +1264,10 @@
             if (!/^[0-9]{4}([0-9]{2})?([0-9]{2})?$/.test(row.hsn_sc) && !/^[0-9]{6,8}$/.test(row.hsn_sc)) {
               add('warning', p + '.hsn_sc', 'hsn', 'HSN/SAC "' + row.hsn_sc + '" is not 4, 6 or 8 digits.');
             }
-            if (/^99/.test(row.hsn_sc) && numOrZero(row.qty) !== 0) {
+            // A service SAC normally carries no quantity. Credit-note rows are
+            // netted in some files, so a negative quantity is the same "no
+            // physical quantity" case as zero and is not flagged.
+            if (/^99/.test(row.hsn_sc) && numOrZero(row.qty) > 0) {
               add('warning', p + '.qty', 'hsn', 'A service SAC should normally carry quantity 0.');
             }
           }
@@ -1493,6 +1496,217 @@
       return out;
     }
     return deepEqual(strip(src), strip(other));
+  }
+
+  // ---------------------------------------------------------------------------
+  // skipBlank: drop empty rows before merging.
+  //
+  // Some return-preparation exports leave a fully blank row behind (a template
+  // line, a B2B recipient group with an empty invoice, a zero B2CS line). Such
+  // a row carries no data and, merged, only adds noise (a zero HSN row, an
+  // empty invoice). When the user enables the option they are removed from
+  // each input document first and the removal is reported. Off by default.
+  // ---------------------------------------------------------------------------
+
+  // Every value field in the row is empty or zero.
+  var BLANK_AMOUNT_FIELDS = ['txval', 'val', 'iamt', 'camt', 'samt', 'csamt', 'qty'];
+
+  function hasBlankDocumentNumber(row) {
+    return ['inum', 'nt_num', 'oinum', 'ont_num'].some(function (k) {
+      return typeof row[k] === 'string' && row[k].trim() !== '';
+    });
+  }
+
+  function isBlankRow(row) {
+    if (!isPlainObject(row)) return false;
+    if (hasBlankDocumentNumber(row)) return false;
+    return BLANK_AMOUNT_FIELDS.every(function (k) {
+      var v = row[k];
+      if (v === undefined || v === null || v === '') return true;
+      var n = Number(v);
+      return isFinite(n) ? n === 0 : false;
+    });
+  }
+
+  function sectionSkipToDocument(sectionKey, value) {
+    var rec = { count: 0, rows: [] };
+    function record(path, reason) {
+      rec.count++;
+      if (rec.rows.length < 200) rec.rows.push({ section: sectionKey, path: path, reason: reason });
+    }
+
+    var meta = SECTION_BY_KEY[sectionKey];
+
+    // Rows already handed to the merge are expected to still be here; a
+    // missing entry means that section shape does not apply to this file.
+    if (value === undefined || value === null) return rec;
+
+    if (sectionKey === 'hsn') {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+        if (!isPlainObject(value) || !Array.isArray(value[arrKey])) return;
+        value[arrKey] = value[arrKey].filter(function (row, i) {
+          if (isBlankRow(row)) { record('$.hsn.' + arrKey + '[' + i + ']', 'HSN row has no taxable value or quantity'); return false; }
+          return true;
+        });
+      });
+      return rec;
+    }
+    if (sectionKey === 'nil') {
+      if (isPlainObject(value) && Array.isArray(value.inv)) {
+        value.inv = value.inv.filter(function (row, i) {
+          if (isBlankRow(row)) { record('$.nil.inv[' + i + ']', 'Nil summary row is empty'); return false; }
+          return true;
+        });
+      }
+      return rec;
+    }
+    if (!meta) return rec;
+
+    if (meta.kind === 'grouped') {
+      if (!Array.isArray(value)) return rec;
+      value.forEach(function (group, gi) {
+        if (!isPlainObject(group) || !Array.isArray(group[meta.childProp])) return;
+        group[meta.childProp] = group[meta.childProp].filter(function (child, ci) {
+          if (isBlankRow(child)) {
+            var who = group[meta.groupProp] === undefined ? 'group ' + gi : group[meta.groupProp];
+            record('$.' + sectionKey + '[' + gi + '].' + meta.childProp + '[' + ci + ']',
+              'Blank ' + (meta.childLabel || meta.childProp).toLowerCase() + ' under ' + who);
+            return false;
+          }
+          return true;
+        });
+      });
+      return rec;
+    }
+    if (meta.kind === 'flat' || meta.kind === 'summary' || meta.kind === 'advance' || meta.kind === 'generic') {
+      if (!Array.isArray(value)) return rec;
+      var kept = value.filter(function (row, i) {
+        if (isBlankRow(row)) {
+          record('$.' + sectionKey + '[' + i + ']', 'Blank ' + (meta.short || meta.key) + ' row');
+          return false;
+        }
+        return true;
+      });
+      if (kept.length !== value.length) value.length = 0, Array.prototype.push.apply(value, kept);
+      return rec;
+    }
+    return rec;
+  }
+
+  function applySkipBlank(doc, report, fileName) {
+    if (!doc || !isPlainObject(doc)) return doc;
+    SECTIONS.forEach(function (meta) {
+      var value = doc[meta.key];
+      if (value === undefined || value === null) return;
+      var rec = sectionSkipToDocument(meta.key, value);
+      rec.rows.forEach(function (row) {
+        if (report.rows.length < 200) report.rows.push({ file: fileName, section: row.section, path: row.path, reason: row.reason });
+      });
+      report.count += rec.count;
+    });
+    return doc;
+  }
+
+  // ---------------------------------------------------------------------------
+  // flipNegatives: a one-click convenience, NOT a correction.
+  //
+  // Some files already have credit notes netted into a section, so an HSN row
+  // (or a B2CS row) is negative. The user may want to file a return with no
+  // negative figures. For each negative row:
+  //   - if a POSITIVE row already sits on the same key (hsn_sc|uqc|rt for HSN,
+  //     the summary key elsewhere), the negative is a credit already netted
+  //     off, so it is DROPPED and the positive row is left as it is;
+  //   - otherwise the sign is FLIPPED in place (txval, iamt, camt, samt, csamt,
+  //     val, ad_amt, qty).
+  // This makes the HSN no longer tie to the ledger. The checks still run on
+  // the flipped output and report that mismatch honestly: the flip never lowers
+  // checksClear and is never presented as a fix.
+  // ---------------------------------------------------------------------------
+
+  var FLIP_FIELDS = ['txval', 'val', 'iamt', 'camt', 'samt', 'csamt', 'qty', 'ad_amt'];
+
+  // The key a row is grouped under for the sibling test. HSN rows use the
+  // table's summary key, which is row.hsn_sc|row.rt|row.uqc.
+  function hsnKeyOf(row) {
+    return [normKeyPart(row.hsn_sc), normKeyPart(row.rt), normKeyPart(row.uqc)].join('|');
+  }
+
+  function isNegativeRow(row) {
+    return FLIP_FIELDS.some(function (k) { return typeof row[k] === 'number' && row[k] < 0; });
+  }
+
+  function flipNegativesInOutput(out, report) {
+    var rows = [];
+    var total = 0;
+    function act(path, key, action, was, now, reason) {
+      if (rows.length < 200) rows.push({ action: action, path: path, key: key, was: was, now: now, reason: reason });
+      report.count++;
+    }
+    function signValue(row) {
+      return FLIP_FIELDS.reduce(function (n, k) { return n + (typeof row[k] === 'number' ? row[k] : 0); }, 0);
+    }
+
+    function processArray(arr, arrPath, keyOf, label) {
+      if (!Array.isArray(arr)) return;
+      // A non-negative row on the key already covers the supply as filed, so a
+      // negative row on that key would double-count once its sign is flipped.
+      // Such rows are dropped and reported; flipping a credit that has no
+      // sibling simply removes it, so those are flipped in place.
+      var sibling = Object.create(null);
+      arr.forEach(function (row) {
+        if (isPlainObject(row) && !isNegativeRow(row)) sibling[keyOf(row)] = true;
+      });
+      var kept = [];
+      arr.forEach(function (row, i) {
+        if (!isPlainObject(row) || !isNegativeRow(row)) { kept.push(row); return; }
+        var key = keyOf(row);
+        var path = arrPath + '[' + i + ']';
+        var before = signValue(row);
+        if (sibling[key]) {
+          act(path, key, 'dropped-credit-already-netted', round2(before), 0,
+            'Credit row dropped - it was already netted into the positive ' + label + ' row with the same key, so that positive row is left as it is.');
+          total += Math.abs(before);
+          return;
+        }
+        FLIP_FIELDS.forEach(function (k) { if (typeof row[k] === 'number') row[k] = Math.abs(row[k]); });
+        var after = signValue(row);
+        act(path, key, 'sign-flipped', round2(before), round2(after),
+          'Sign flipped - the ' + label + ' row now overstates by ' + formatINR(after) + ' where the credit was netted in; fix ' + label + ' by hand.');
+        total += Math.abs(before);
+        kept.push(row);
+      });
+      if (kept.length !== arr.length) {
+        arr.length = 0;
+        Array.prototype.push.apply(arr, kept);
+      }
+    }
+
+    if (out.hsn && isPlainObject(out.hsn)) {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+        processArray(out.hsn[arrKey], '$.hsn.' + arrKey, hsnKeyOf, 'HSN');
+      });
+    }
+    ['b2cs', 'b2csa', 'cdnur', 'cdnura', 'at', 'atadj', 'ata', 'atadja', 'txpd', 'txpda'].forEach(function (k) {
+      if (!Array.isArray(out[k])) return;
+      var meta = SECTION_BY_KEY[k];
+      processArray(out[k], '$.' + k, function (row) {
+        return meta ? summaryKey(meta, row) : k + '~' + JSON.stringify(row);
+      }, meta ? meta.short : k.toUpperCase());
+    });
+
+    // Dropping rows can leave a table empty; keep the output tidy and renumber
+    // the HSN rows so the "num" column stays sequential.
+    removeEmptySections(out);
+    if (out.hsn && isPlainObject(out.hsn)) {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+        asArray(out.hsn[arrKey]).forEach(function (row, i) { if (isPlainObject(row)) row.num = i + 1; });
+      });
+    }
+
+    report.rows = rows;
+    report.netTotal = round2(total);
+    report.skipped = 0;
+    return report;
   }
 
   // ---------------------------------------------------------------------------
@@ -2382,23 +2596,57 @@
     var gstinConflict = gstinList.length > 1;
     var fpConflict = fpList.length > 1;
 
+    // Two very different mistakes look similar and must not be treated alike.
+    //
+    //   Several GSTINs  -> the user is probably merging two different clients.
+    //                     That can never be one return. Block, loudly.
+    //   One GSTIN, several months -> probably summing months to reach a quarter
+    //                     or a corrected filing. The return period must then be
+    //                     the LATEST month, not the first file's, so propose it
+    //                     and make the user confirm.
+    var periods = fpList.map(function (f) { return { fp: f, label: fpLabel(f), sort: fpSortKey(f) }; })
+      .sort(function (a, b) { return a.sort - b.sort; });
+    var latestPeriod = periods.length ? periods[periods.length - 1] : null;
+
+    var gstinConflictInfo = null;
+    var periodConflictInfo = null;
+
     if (gstinConflict) {
-      conflicts.push({
-        field: 'gstin',
-        message: 'Files belong to different GSTINs: ' + gstinList.join(', ') + '.',
-        values: gstinList
+      var perGstin = {};
+      perFile.forEach(function (f) {
+        if (!f.gstin) return;
+        if (!perGstin[f.gstin]) perGstin[f.gstin] = [];
+        if (perGstin[f.gstin].indexOf(f.name) === -1) perGstin[f.gstin].push(f.name);
       });
+      gstinConflictInfo = {
+        gstins: gstinList,
+        filesByGstin: perGstin,
+        message: 'These files belong to ' + gstinList.length + ' different GSTINs (' + gstinList.join(', ') + '). ' +
+          'A GST return can only be filed for one GSTIN, so this is very likely two different clients. ' +
+          'If you meant to combine them, split them: one return per GSTIN.'
+      };
+      conflicts.push({ field: 'gstin', message: gstinConflictInfo.message, values: gstinList });
     }
-    if (fpConflict) {
-      conflicts.push({
-        field: 'fp',
-        message: 'Files belong to different return periods: ' + fpList.map(fpLabel).join(', ') + '.',
-        values: fpList
-      });
+
+    if (fpConflict && !gstinConflict) {
+      periodConflictInfo = {
+        periods: periods.map(function (x) { return x.fp; }),
+        labels: periods.map(function (x) { return x.label; }),
+        proposed: latestPeriod ? latestPeriod.fp : null,
+        proposedLabel: latestPeriod ? latestPeriod.label : null,
+        earliestLabel: periods.length ? periods[0].label : null,
+        message: 'These files carry ' + periods.length + ' different return periods (' +
+          periods.map(function (x) { return x.label; }).join(', ') + ') for the same GSTIN. ' +
+          'If you are combining months to cover a quarter or a corrected filing, the return period should be the latest one, ' +
+          (latestPeriod ? latestPeriod.label : '') + '. Confirm this before filing.'
+      };
+      conflicts.push({ field: 'fp', message: periodConflictInfo.message, values: periodConflictInfo.periods });
     }
 
     var gstin = options.gstin || gstinList[0] || '';
-    var fp = options.fp || fpList[0] || '';
+    // With several periods for one GSTIN, default to the latest month, not the
+    // order the files happened to arrive in.
+    var fp = options.fp || (periodConflictInfo && !gstinConflict ? periodConflictInfo.proposed : (fpList[0] || ''));
 
     if (!gstin) {
       conflicts.push({ field: 'gstin', message: 'No supplier GSTIN was found in the input files. Enter one above.', values: [] });
@@ -2410,8 +2658,11 @@
     if (gstinConflict && !options.gstin) {
       conflicts.push({ field: 'gstin', message: 'Choose which GSTIN the merged return should carry.', values: gstinList });
     }
-    if (fpConflict && !options.fp) {
-      conflicts.push({ field: 'fp', message: 'Choose which return period the merged return should carry.', values: fpList });
+    // Several periods for one GSTIN: the default (latest month) is only used
+    // once the user confirms it.
+    var periodConfirmed = !fpConflict || !!options.periodConfirmed || !!options.fp;
+    if (fpConflict && !options.fp && !options.periodConfirmed) {
+      conflicts.push({ field: 'fp', message: 'Confirm the return period: ' + (latestPeriod ? latestPeriod.label : '') + ' (latest of the files).', values: fpList });
     }
 
     versions.sort(function (a, b) { return versionRank(a) - versionRank(b); });
@@ -2437,8 +2688,18 @@
       gstinList: gstinList,
       fpList: fpList,
       conflicts: conflicts,
-      blocking: !gstin || !fp || (gstinConflict && !options.gstin) || (fpConflict && !options.fp)
+      gstinConflict: gstinConflictInfo,
+      periodConflict: periodConflictInfo,
+      periodConfirmed: periodConfirmed,
+      blocking: !gstin || !fp || (gstinConflict && !options.gstin) || (fpConflict && !options.fp && !options.periodConfirmed)
     };
+  }
+
+  // MMYYYY -> sortable number.
+  function fpSortKey(fp) {
+    var m = /^(0[1-9]|1[0-2])([0-9]{4})$/.exec(String(fp || ''));
+    if (!m) return 0;
+    return Number(m[2]) * 100 + Number(m[1]);
   }
 
   function versionRank(v) {
@@ -2773,11 +3034,23 @@
   function defaultChecks(options) {
     var c = (options && options.checks) || {};
     return {
+      hsnMerge: c.hsnMerge === true,
       hsn: c.hsn !== false,
       hsnRate: c.hsnRate !== false,
       documents: c.documents !== false,
       reconcile: c.reconcile !== false,
       duplicates: c.duplicates !== false
+    };
+  }
+
+  // Merge settings that are not per-check switches. skipBlank and
+  // flipNegatives both default to false; flipNegatives is a user choice that
+  // changes filed values, never a correction.
+  function mergeOptions(options) {
+    options = options || {};
+    return {
+      skipBlank: options.skipBlank === true,
+      flipNegatives: options.flipNegatives === true
     };
   }
 
@@ -2977,6 +3250,90 @@
       out.failures.push('No tax on a row of ' + out.taxable + ' at ' + rate + '%.');
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Combine HSN rows that share a code within one table
+  //
+  // GSTN allows one summary line per HSN/SAC per B2B / B2C split. A file often
+  // arrives split by unit of measure (the same code as NOS in one row and SET
+  // in another), which is two lines for one code. The code is the key here;
+  // values are added and the rate, which must agree, is kept.
+  //
+  // Rows with the same code but different rates are NOT combined: the rate is
+  // part of the tax, and adding 5% and 18% turnover would be wrong. Those are
+  // reported so the user can decide.
+  // ---------------------------------------------------------------------------
+  var HSN_TABLES = ['hsn_b2b', 'hsn_b2c', 'data'];
+  var HSN_ADD_FIELDS = ['txval', 'qty', 'iamt', 'camt', 'samt', 'csamt', 'ad_amt'];
+
+  function mergeHsnByCode(checks, output) {
+    var result = { enabled: checks === true, count: 0, removed: 0, tables: [], blocked: [] };
+    if (!checks || !output.hsn || !isPlainObject(output.hsn)) return result;
+
+    HSN_TABLES.forEach(function (tbl) {
+      var rows = asArray(output.hsn[tbl]);
+      if (rows.length < 2) {
+        if (rows.length) result.tables.push({ table: tbl, before: rows.length, after: rows.length, merged: 0 });
+        return;
+      }
+      // Group by code AND rate: the rate is part of the tax, so 5% and 18%
+      // turnover must never be added together. Rows sharing a code at the
+      // same rate are one line.
+      var byKey = new Map();
+      var seenCodeRates = Object.create(null);
+      var slots = [];
+      rows.forEach(function (row) {
+        if (!isPlainObject(row)) { slots.push({ row: row }); return; }
+        var code = row.hsn_sc === undefined || row.hsn_sc === null ? '' : String(row.hsn_sc).trim();
+        // A blank code is not a key; two blank rows are not the same thing.
+        if (!code) { slots.push({ row: row }); return; }
+        var key = code + '|' + normKeyPart(row.rt);
+        if (!byKey.has(key)) { byKey.set(key, { code: code, rate: numOrZero(row.rt), rows: [] }); slots.push({ key: key }); }
+        byKey.get(key).rows.push(row);
+        seenCodeRates[code] = seenCodeRates[code] || {};
+        seenCodeRates[code][numOrZero(row.rt)] = true;
+      });
+
+      var out = [];
+      slots.forEach(function (slot) {
+        if (!slot || !slot.key) { out.push(slot.row); return; }
+        var group = byKey.get(slot.key);
+        if (group.rows.length === 1) { out.push(group.rows[0]); return; }
+        var mergedRow = clone(group.rows[0]);
+        HSN_ADD_FIELDS.forEach(function (f) {
+          var sum = 0;
+          var any = false;
+          group.rows.forEach(function (r) {
+            if (r[f] !== undefined && r[f] !== null && r[f] !== '') any = true;
+            sum += numOrZero(r[f]);
+          });
+          if (any) mergedRow[f] = round2(sum);
+        });
+        ['desc', 'user_desc'].forEach(function (f) {
+          if (mergedRow[f] !== undefined && String(mergedRow[f]).trim() !== '') return;
+          var found = group.rows.map(function (r) { return r[f]; })
+            .filter(function (v) { return v && String(v).trim() !== ''; })[0];
+          if (found !== undefined) mergedRow[f] = found;
+        });
+        out.push(mergedRow);
+        result.count += 1;
+        result.removed += group.rows.length - 1;
+      });
+
+      // A code split across rates still has more than one line. Say so: the
+      // rows cannot be combined by code alone without changing the tax.
+      Object.keys(seenCodeRates).forEach(function (code) {
+        var rates = Object.keys(seenCodeRates[code]).map(Number).sort(function (a, b) { return a - b; });
+        if (rates.length > 1) result.blocked.push({ table: tbl, code: code, rates: rates });
+      });
+
+      // Renumber num serially, as GSTN expects.
+      out.forEach(function (row, i) { if (isPlainObject(row) && row.num !== undefined) row.num = i + 1; });
+      output.hsn[tbl] = out;
+      result.tables.push({ table: tbl, before: rows.length, after: out.length, merged: rows.length - out.length });
+    });
+    return result;
   }
 
   function checkHsnRates(output) {
@@ -3293,6 +3650,114 @@
     return out;
   }
 
+  // ---------------------------------------------------------------------------
+  // Overlap at source
+  //
+  // Files exported from the same return at different times carry the same
+  // documents and the same summary rows. The merge collapses those, which is
+  // correct, and then reports no duplicates — because none survive. That leaves
+  // the user with no account of what was collapsed, so list it here: which key
+  // arrived in more than one file, and whether the copies were identical.
+  // ---------------------------------------------------------------------------
+  function sourceDuplicates(prepared) {
+    var docsByKey = Object.create(null);
+    var sumsByKey = Object.create(null);
+
+    function note(map, key, fileName, signature) {
+      if (!key) return;
+      if (!map[key]) map[key] = [];
+      map[key].push({ file: fileName, signature: signature });
+    }
+    function signatureOf(row) {
+      var c = clone(row);
+      if (isPlainObject(c)) { delete c.num; delete c.srctag; }
+      return JSON.stringify(sortKeysDeep(c));
+    }
+
+    prepared.forEach(function (p) {
+      var name = p.file && p.file.name ? p.file.name : 'file';
+      var doc = p.doc || {};
+
+      ['b2b', 'b2ba', 'b2cl', 'b2cla', 'exp', 'expa', 'cdnr', 'cdnra'].forEach(function (section) {
+        var meta = SECTION_BY_KEY[section];
+        if (!meta) return;
+        asArray(doc[section]).forEach(function (group) {
+          if (!isPlainObject(group)) return;
+          asArray(group[meta.childProp]).forEach(function (child, i) {
+            if (!isPlainObject(child)) return;
+            var key = section + '|' + childKey(meta, group, child, i);
+            note(docsByKey, key, name, signatureOf(child));
+          });
+        });
+      });
+
+      ['cdnur', 'cdnura'].forEach(function (section) {
+        asArray(doc[section]).forEach(function (row, i) {
+          if (!isPlainObject(row)) return;
+          var meta = SECTION_BY_KEY[section];
+          if (!meta) return;
+          note(docsByKey, section + '|' + childKey(meta, null, row, i), name, signatureOf(row));
+        });
+      });
+
+      ['b2cs', 'b2csa', 'nil', 'at', 'atadj', 'txpd'].forEach(function (section) {
+        var meta = SECTION_BY_KEY[section];
+        if (!meta) return;
+        asArray(doc[section]).forEach(function (row, i) {
+          if (!isPlainObject(row)) return;
+          note(sumsByKey, section + '|' + summaryKey(meta, row, i), name, signatureOf(row));
+        });
+      });
+
+      if (isPlainObject(doc.hsn)) {
+        ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (arrKey) {
+          asArray(doc.hsn[arrKey]).forEach(function (row, i) {
+            if (!isPlainObject(row)) return;
+            var key = 'hsn.' + arrKey + '|' + normKeyPart(row.hsn_sc) + '|' + normKeyPart(row.uqc) + '|' + normKeyPart(row.rt);
+            note(sumsByKey, key, name, signatureOf(row));
+          });
+        });
+      }
+    });
+
+    function collect(map, kind) {
+      var out = [];
+      Object.keys(map).forEach(function (key) {
+        var entries = map[key];
+        var files = [];
+        entries.forEach(function (e) { if (files.indexOf(e.file) === -1) files.push(e.file); });
+        if (files.length < 2) return;
+        var sigs = entries.map(function (e) { return e.signature; });
+        // How many distinct values arrived: 1 means every file agrees, 2+ means
+        // at least two files disagree and the merge had to choose (documents)
+        // or add (summaries).
+        var distinct = {};
+        sigs.forEach(function (x) { distinct[x] = true; });
+        out.push({
+          section: key.split('|')[0],
+          key: key.slice(key.indexOf('|') + 1),
+          kind: kind,
+          files: files,
+          copies: entries.length,
+          distinctValues: Object.keys(distinct).length,
+          identical: sigs.every(function (x) { return x === sigs[0]; })
+        });
+      });
+      out.sort(function (a, b) { return String(a.key).localeCompare(String(b.key), undefined, { numeric: true }); });
+      return out;
+    }
+
+    var docs = collect(docsByKey, 'document');
+    var summaries = collect(sumsByKey, 'summary');
+    return {
+      count: docs.length,
+      docs: docs,
+      summaries: summaries,
+      identicalDocs: docs.filter(function (d) { return d.identical; }).length,
+      conflictingDocs: docs.filter(function (d) { return !d.identical; }).length
+    };
+  }
+
   function duplicateDocuments(checks, output) {
     var groups = [];
     if (!checks.duplicates) return { enabled: false, groups: [], count: 0 };
@@ -3556,14 +4021,17 @@
 
     var prepared = [];
     var perFile = [];
+    var skipReport = { enabled: !!options.skipBlank, count: 0, rows: [] };
     files.forEach(function (file, index) {
       var raw = file.json;
       if (typeof raw === 'string') {
         try { raw = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch (e) { raw = null; }
       }
       var norm = normaliseDocument(raw);
+      var fileName = file.name || 'file-' + (index + 1) + '.json';
+      if (skipReport.enabled && norm.doc) applySkipBlank(norm.doc, skipReport, fileName);
       var entry = {
-        name: file.name || 'file-' + (index + 1) + '.json',
+        name: fileName,
         index: index,
         size: file.size || 0,
         doc: norm.doc,
@@ -3604,6 +4072,9 @@
     });
 
     var output = finaliseOutput(merged, identity, options, ctx);
+    // Combining HSN rows by code runs before every check, so the checks see
+    // the file the user will actually file.
+    var hsnMerge = mergeHsnByCode(!!(options.checks && options.checks.hsnMerge === true), output);
     // Snapshot before user resolutions so the duplicate list stays reversible.
     var outputBeforeResolutions = JSON.parse(JSON.stringify(output));
 
@@ -3612,6 +4083,11 @@
       removedDuplicates = applyDuplicateRemovals(output, options.duplicateRemovals);
       removeEmptySections(output);
     }
+    // A user choice, not a correction. Runs before edits, validation and the
+    // HSN rate check so those see the flipped output; it never touches
+    // checksClear or the reconciliation (the mismatch is reported honestly).
+    var flipReport = { enabled: mergeOptions(options).flipNegatives, count: 0, rows: [], netTotal: 0, skipped: 0, brokenHeads: [], warning: null };
+    if (flipReport.enabled) flipNegativesInOutput(output, flipReport);
     // Resolutions chosen on one merge must still apply after the user changes
     // a setting (which recomputes from scratch). The workflow layer passes the
     // same edits and removals every time, so only a real change resets them.
@@ -3646,6 +4122,17 @@
     var dupesFound = removedDuplicates ? duplicateDocuments(checks, outputBeforeResolutions) : dupes;
     dupesFound.removed = removedDuplicates;
     checks.reconciled = recon.groups.every(function (g) { return g.balanced || g.hsnMissing || g.ledger.taxable === 0; });
+
+    // Which reconciliation heads the flip broke. The checks above ran on the
+    // flipped output, so this is the honest result, not a suppressed one.
+    if (flipReport.enabled && flipReport.count) {
+      var broken = [];
+      recon.groups.forEach(function (g) {
+        (g.failingHeads || []).forEach(function (h) { if (broken.indexOf(h) === -1) broken.push(h); });
+      });
+      flipReport.brokenHeads = broken;
+      flipReport.warning = 'HSN is no longer reconciled: flipping removed the credit notes HSN had netted in. Fix the HSN table by hand.';
+    }
 
     hsnCheck.invalid.forEach(function (h) {
       validation.warnings.push({
@@ -3790,6 +4277,9 @@
         }),
         conflicts: identity.conflicts,
         blocking: identity.blocking,
+        gstinConflict: identity.gstinConflict,
+        periodConflict: identity.periodConflict,
+        periodConfirmed: identity.periodConfirmed,
         overridden: {
           // An override is any explicit choice when the files disagree (or none
           // carry the identity); the chosen value is always recorded.
@@ -3822,11 +4312,29 @@
       checks: {
         settings: checks,
         hsn: hsnCheck,
+        hsnMerge: hsnMerge,
         hsnRate: hsnRateCheck,
         documents: docCoverage,
         reconciliation: recon,
         duplicates: dupesFound
       },
+      skips: {
+        enabled: skipReport.enabled,
+        count: skipReport.count,
+        rows: skipReport.rows.slice(0, 200)
+      },
+      flips: {
+        enabled: flipReport.enabled,
+        // A user choice that changes filed values, not a correction.
+        choice: 'Set by the user (flipNegatives). Figures were changed to remove negative amounts; this is not a correction.',
+        count: flipReport.count,
+        skipped: flipReport.skipped,
+        netTotal: flipReport.netTotal,
+        rows: flipReport.rows.slice(0, 200),
+        brokenHeads: flipReport.brokenHeads,
+        warning: flipReport.warning
+      },
+      sourceDuplicates: sourceDuplicates(prepared),
       edits: {
         applied: editResult.applied.length,
         skipped: editResult.skipped.length,
@@ -3937,6 +4445,8 @@
     semanticChecks: semanticChecks,
     analyseDocument: analyseDocument,
     mergeFiles: mergeFiles,
+    defaultChecks: defaultChecks,
+    mergeOptions: mergeOptions,
     validateOutput: validateOutput,
     pruneToSchema: pruneToSchema,
     gstinStatus: gstinStatus,

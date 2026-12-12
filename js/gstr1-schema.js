@@ -22,8 +22,17 @@
   var POS_PATTERN = '^(0[1-9]|[12][0-9]|3[0-8]|96|97)$';
   var FP_PATTERN = '^(0[1-9]|1[0-2])[0-9]{4}$';
 
+  // Counts and other values that can never be negative (rt, num, doc numbering
+  // counts, totnum, cancel, net_issue, doc_num).
   function num(extra) {
     return Object.assign({ type: 'number', minimum: 0 }, extra || {});
+  }
+  // Money and quantity values. These MAY be negative: a return whose credit
+  // notes are already netted into a section (HSN summary, B2CS, nil) carries
+  // negative txval / tax / qty, and a credit note needs no sign test to be
+  // valid GSTR-1. The portal accepts them, so the schema must too.
+  function amt(extra) {
+    return Object.assign({ type: 'number' }, extra || {});
   }
   function str(extra) {
     return Object.assign({ type: 'string' }, extra || {});
@@ -41,11 +50,11 @@
     additionalProperties: false,
     properties: {
       rt: RATE,
-      txval: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      txval: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -64,12 +73,12 @@
   var b2bInvoiceProps = {
     inum: str({ minLength: 1, maxLength: 16 }),
     idt: DATE,
-    val: num(),
+    val: amt(),
     pos: POS,
     rchrg: { type: 'string', enum: ['Y', 'N'] },
     inv_typ: { type: 'string', enum: ['R', 'DE', 'SEWP', 'SEWOP', 'CBW'] },
     etin: GSTIN_OR_EMPTY,
-    diff_percent: { type: 'number' },
+    diff_percent: amt(),
     itms: ITEMS,
     irn: str(),
     irngendate: str(),
@@ -101,8 +110,8 @@
     properties: {
       inum: str({ minLength: 1, maxLength: 16 }),
       idt: DATE,
-      val: num(),
-      diff_percent: { type: 'number' },
+      val: amt(),
+      diff_percent: amt(),
       itms: ITEMS
     }
   };
@@ -123,9 +132,9 @@
     additionalProperties: false,
     properties: {
       rt: RATE,
-      txval: num(),
-      iamt: num(),
-      csamt: num()
+      txval: amt(),
+      iamt: amt(),
+      csamt: amt()
     }
   };
 
@@ -136,11 +145,11 @@
     properties: {
       inum: str({ minLength: 1, maxLength: 16 }),
       idt: DATE,
-      val: num(),
+      val: amt(),
       sbpcode: str({ maxLength: 6 }),
       sbnum: str({ pattern: '^[0-9]{3,7}$' }),
       sbdt: DATE,
-      diff_percent: { type: 'number' },
+      diff_percent: amt(),
       itms: { type: 'array', minItems: 1, items: expItem }
     }
   };
@@ -165,11 +174,11 @@
       typ: str({ maxLength: 2 }),
       etin: GSTIN_OR_EMPTY,
       rt: RATE,
-      txval: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      txval: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -179,11 +188,11 @@
     additionalProperties: false,
     properties: {
       rt: RATE,
-      txval: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      txval: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -211,11 +220,11 @@
     p_gst: { type: 'string', enum: ['Y', 'N'] },
     inum: str({ maxLength: 16 }),
     idt: DATE,
-    val: num(),
+    val: amt(),
     pos: POS,
     rchrg: { type: 'string', enum: ['Y', 'N'] },
     inv_typ: { type: 'string', enum: ['R', 'DE', 'SEWP', 'SEWOP', 'CBW'] },
-    diff_percent: { type: 'number' },
+    diff_percent: amt(),
     itms: ITEMS,
     irn: str(),
     irngendate: str(),
@@ -249,12 +258,12 @@
       ntty: { type: 'string', enum: ['C', 'D', 'R'] },
       nt_num: str({ minLength: 1, maxLength: 16 }),
       nt_dt: DATE,
-      val: num(),
+      val: amt(),
       pos: POS,
       rchrg: { type: 'string', enum: ['Y', 'N'] },
       rsn: str(),
       p_gst: { type: 'string', enum: ['Y', 'N'] },
-      diff_percent: { type: 'number' },
+      diff_percent: amt(),
       itms: ITEMS
     }
   };
@@ -275,11 +284,11 @@
     additionalProperties: false,
     properties: {
       rt: RATE,
-      ad_amt: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      ad_amt: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -291,11 +300,11 @@
       pos: POS,
       sply_ty: { type: 'string', enum: ['INTER', 'INTRA'] },
       rt: RATE,
-      ad_amt: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num(),
+      ad_amt: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt(),
       itms: { type: 'array', minItems: 1, items: advanceItem }
     }
   };
@@ -316,11 +325,11 @@
     additionalProperties: false,
     properties: {
       etin: GSTIN,
-      suppval: num(),
-      igst: num(),
-      cgst: num(),
-      sgst: num(),
-      cess: num()
+      suppval: amt(),
+      igst: amt(),
+      cgst: amt(),
+      sgst: amt(),
+      cess: amt()
     }
   };
 
@@ -345,11 +354,11 @@
       sply_ty: { type: 'string', enum: ['INTER', 'INTRA'] },
       pos: POS,
       rt: RATE,
-      txval: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      txval: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -363,14 +372,14 @@
       desc: str(),
       user_desc: str(),
       uqc: UQC,
-      qty: num(),
+      qty: amt(),
       rt: RATE,
-      txval: num(),
-      val: num(),
-      iamt: num(),
-      camt: num(),
-      samt: num(),
-      csamt: num()
+      txval: amt(),
+      val: amt(),
+      iamt: amt(),
+      camt: amt(),
+      samt: amt(),
+      csamt: amt()
     }
   };
 
@@ -513,9 +522,9 @@
                   type: 'string',
                   enum: ['INTRB2B', 'INTRAB2B', 'INTRB2C', 'INTRAB2C']
                 },
-                nil_amt: num(),
-                expt_amt: num(),
-                ngsup_amt: num()
+                nil_amt: amt(),
+                expt_amt: amt(),
+                ngsup_amt: amt()
               }
             }
           }

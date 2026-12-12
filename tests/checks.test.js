@@ -824,6 +824,197 @@ test('output indent is a setting: 4 spaces by default', function () {
 });
 
 // ---------------------------------------------------------------------------
+// Overlap at source
+// ---------------------------------------------------------------------------
+test('reports a document that arrived in more than one file', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'D-1', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN, 'D-1', 1000, '29', 18, 180)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  var d = r.report.sourceDuplicates;
+  assert.strictEqual(d.count, 1);
+  assert.strictEqual(d.docs[0].key, CTIN + '|D-1');
+  assert.deepStrictEqual(d.docs[0].files, ['one.json', 'two.json']);
+  assert.strictEqual(d.docs[0].identical, true);
+  assert.strictEqual(d.identicalDocs, 1);
+  assert.strictEqual(r.output.b2b[0].inv.length, 1, 'still one invoice, not two');
+});
+
+test('a same-key document with different values is conflicting, not dropped', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'D-2', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN, 'D-2', 500, '29', 18, 90)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  var d = r.report.sourceDuplicates;
+  assert.strictEqual(d.count, 1);
+  assert.strictEqual(d.docs[0].identical, false);
+  assert.strictEqual(d.conflictingDocs, 1);
+});
+
+test('the same invoice number under different recipients is not a source duplicate', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'D-3', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN2, 'D-3', 1000, '07', 18, 180)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  assert.strictEqual(r.report.sourceDuplicates.count, 0);
+});
+
+test('reports a summary key that arrived in more than one file', function () {
+  var a = base({ b2cs: [b2cs('OE', '27', 18, 1000)] });
+  var b = base({ b2cs: [b2cs('OE', '27', 18, 2000)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  var sums = r.report.sourceDuplicates.summaries;
+  assert.strictEqual(sums.length, 1);
+  assert.strictEqual(sums[0].identical, false);
+  assert.deepStrictEqual(sums[0].files, ['one.json', 'two.json']);
+  assert.strictEqual(r.output.b2cs[0].txval, 3000, 'summary still sums');
+});
+
+test('no overlap between files reports nothing', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'D-4', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN, 'D-5', 500, '29', 18, 90)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  var d = r.report.sourceDuplicates;
+  assert.strictEqual(d.count, 0);
+  assert.deepStrictEqual(d.docs, []);
+  assert.deepStrictEqual(d.summaries, []);
+});
+
+test('reports a repeated HSN key across files', function () {
+  var a = base({ hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] } });
+  var b = base({ hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] } });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  var hsn = r.report.sourceDuplicates.summaries.filter(function (x) { return x.key.indexOf('998314') === 0; });
+  assert.strictEqual(hsn.length, 1);
+  assert.strictEqual(hsn[0].identical, true);
+});
+
+test('overlap reports how many distinct values arrived', function () {
+  var a = base({ hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] } });
+  var b = base({ hsn: { hsn_b2b: [hsnRow('998314', 1000, { iamt: 180 })] } });
+  var c = base({ hsn: { hsn_b2b: [hsnRow('998314', 2000, { iamt: 360 })] } });
+  var r = C.mergeFiles([{ name: 'a.json', json: a }, { name: 'b.json', json: b }, { name: 'c.json', json: c }], {});
+  var hsn = r.report.sourceDuplicates.summaries.filter(function (x) { return x.key.indexOf('998314') === 0; })[0];
+  assert.strictEqual(hsn.copies, 3);
+  assert.strictEqual(hsn.identical, false);
+  assert.strictEqual(hsn.distinctValues, 2, 'two files agree, the third differs');
+  assert.deepStrictEqual(hsn.files, ['a.json', 'b.json', 'c.json']);
+});
+
+// ---------------------------------------------------------------------------
+// Identity: two clients vs several months
+// ---------------------------------------------------------------------------
+test('different GSTINs across files blocks and names each file', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'I-1', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN, 'I-2', 1000, '29', 18, 180)] }, GSTIN2);
+  var r = C.mergeFiles([{ name: 'client-a.json', json: a }, { name: 'client-b.json', json: b }], {});
+  assert.strictEqual(r.blocking, true);
+  var clash = r.identity.gstinConflict;
+  assert.ok(clash, 'the clash is reported');
+  assert.strictEqual(clash.gstins.length, 2);
+  assert.deepStrictEqual(clash.filesByGstin[GSTIN], ['client-a.json']);
+  assert.deepStrictEqual(clash.filesByGstin[GSTIN2], ['client-b.json']);
+  assert.ok(/different GSTINs/.test(clash.message));
+  assert.strictEqual(r.identity.periodConflict, null, 'not confused with a period issue');
+});
+
+test('several months for one GSTIN propose the latest period and wait for confirmation', function () {
+  var oct = base({ b2b: [b2bGroup(CTIN, 'M-OCT', 1000, '29', 18, 180)], fp: '102026' });
+  var nov = base({ b2b: [b2bGroup(CTIN, 'M-NOV', 1000, '29', 18, 180)], fp: '112026' });
+  // Order the files so the FIRST is the earlier month: the proposal must still
+  // be the latest month, not the first file's.
+  var r = C.mergeFiles([{ name: 'oct.json', json: oct }, { name: 'nov.json', json: nov }], {});
+  var period = r.identity.periodConflict;
+  assert.ok(period, 'the period clash is reported');
+  assert.deepStrictEqual(period.periods, ['102026', '112026']);
+  assert.strictEqual(period.proposed, '112026', 'latest month is proposed');
+  assert.strictEqual(period.proposedLabel, 'Nov 2026');
+  assert.strictEqual(r.identity.fp, '112026');
+  assert.strictEqual(r.blocking, true, 'needs confirmation before filing');
+  assert.strictEqual(r.identity.gstinConflict, null, 'one GSTIN, so not a client clash');
+
+  var confirmed = C.mergeFiles([{ name: 'oct.json', json: oct }, { name: 'nov.json', json: nov }], { periodConfirmed: true });
+  assert.strictEqual(confirmed.blocking, false);
+  assert.strictEqual(confirmed.report.identity.periodConfirmed, true);
+  assert.strictEqual(confirmed.output.fp, '112026');
+});
+
+test('the same GSTIN and period raises neither alert', function () {
+  var a = base({ b2b: [b2bGroup(CTIN, 'S-1', 1000, '29', 18, 180)] });
+  var b = base({ b2b: [b2bGroup(CTIN, 'S-1', 1000, '29', 18, 180)] });
+  var r = C.mergeFiles([{ name: 'one.json', json: a }, { name: 'two.json', json: b }], {});
+  assert.strictEqual(r.blocking, false);
+  assert.strictEqual(r.identity.gstinConflict, null);
+  assert.strictEqual(r.identity.periodConflict, null);
+});
+
+// ---------------------------------------------------------------------------
+// Combine HSN rows by code
+// ---------------------------------------------------------------------------
+function hsnFile(rows) {
+  return base({ hsn: { hsn_b2b: rows } });
+}
+var H = function (code, rt, txval, tax, uqc, qty) {
+  return { num: 1, hsn_sc: code, rt: rt, txval: txval, iamt: tax, camt: 0, samt: 0, csamt: 0, uqc: uqc || 'NOS', qty: qty || 0 };
+};
+
+test('HSN rows sharing a code and rate are combined and their values added', function () {
+  var f = hsnFile([
+    H('84099911', 18, 1000, 180, 'NOS', 10),
+    H('84099911', 18, 2000, 360, 'SET', 5),
+    H('84833000', 18, 500, 90, 'NOS', 2)
+  ]);
+  var off = C.mergeFiles([{ name: 'a.json', json: f }], {});
+  var on = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } });
+  assert.strictEqual(off.report.checks.hsnMerge.enabled, false, 'off by default');
+  assert.strictEqual(on.output.hsn.hsn_b2b.length, 2, 'two codes, two rows');
+  var row = on.output.hsn.hsn_b2b.filter(function (x) { return x.hsn_sc === '84099911'; })[0];
+  assert.strictEqual(row.txval, 3000);
+  assert.strictEqual(row.iamt, 540);
+  assert.strictEqual(row.qty, 15);
+  assert.strictEqual(on.report.checks.hsnMerge.enabled, true);
+  assert.strictEqual(on.report.checks.hsnMerge.count, 1, 'one code was combined');
+  // Total is unchanged: combining moves value between rows, never creates it.
+  var sum = function (rows) { return Math.round(rows.reduce(function (a, x) { return a + x.txval; }, 0) * 100) / 100; };
+  assert.strictEqual(sum(on.output.hsn.hsn_b2b), sum(off.output.hsn.hsn_b2b));
+  assert.ok(on.validation.valid);
+});
+
+test('HSN rows with the same code but different rates are not combined', function () {
+  var f = hsnFile([
+    H('84099911', 18, 1000, 180, 'NOS', 1),
+    H('84099911', 5, 100, 5, 'NOS', 1)
+  ]);
+  var r = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } });
+  assert.strictEqual(r.output.hsn.hsn_b2b.length, 2, 'both rows kept');
+  var blocked = r.report.checks.hsnMerge.blocked;
+  assert.strictEqual(blocked.length, 1);
+  assert.strictEqual(blocked[0].code, '84099911');
+  assert.deepStrictEqual(blocked[0].rates, [5, 18]);
+});
+
+test('blank HSN codes are never combined by the code merge', function () {
+  // Two blank-code rows with different rates must stay apart: the code merge
+  // must not treat "" as a key and add 5% and 18% together.
+  var f = hsnFile([
+    H('', 18, 1000, 180, 'NOS', 1),
+    H('', 5, 500, 25, 'NOS', 1)
+  ]);
+  var on = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } });
+  var off = C.mergeFiles([{ name: 'a.json', json: f }], {});
+  assert.strictEqual(on.output.hsn.hsn_b2b.length, off.output.hsn.hsn_b2b.length,
+    'blank codes behave the same with and without the option');
+});
+
+test('combining HSN keeps two different codes apart and renumbers', function () {
+  var f = base({ hsn: { hsn_b2b: [
+    H('84099911', 18, 100, 18), H('84833000', 18, 200, 36), H('84099911', 18, 300, 54)
+  ] } });
+  var r = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } });
+  var rows = r.output.hsn.hsn_b2b;
+  assert.strictEqual(rows.length, 2);
+  assert.deepStrictEqual(rows.map(function (x) { return x.num; }), [1, 2]);
+  assert.strictEqual(rows.filter(function (x) { return x.hsn_sc === '84099911'; })[0].txval, 400);
+});
+
+// ---------------------------------------------------------------------------
 var failed = 0;
 tests.forEach(function (t) {
   try {

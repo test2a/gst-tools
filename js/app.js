@@ -15,10 +15,19 @@
   var state = {
     files: [],
     result: null,
-    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false },
+    options: { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false, skipBlank: false, periodConfirmed: false },
     settings: { turnoverKnown: false, above5Cr: false, turnover: null, checks: { hsn: true, documents: true, reconcile: true, duplicates: true } },
     overrides: {},
     removals: [],
+    // Rows the user removed in the Edit tab. Each entry carries the path the
+    // row had when the bin was pressed AND the row's identity, because a path
+    // is only valid until something earlier in the array shifts (a sibling is
+    // deleted or a blank row is added). See syncDeletionsBeforeCompute.
+    deletions: [],
+    // Rows the user added in the Edit tab: [{ id, section, table, path, row }].
+    // These are never handed to the engine (see renderEdit for the why); they
+    // are overlaid on the engine output at render time.
+    additions: [],
     tab: 'overview',
     section: null,
     busy: false
@@ -29,8 +38,19 @@
     o.checks = Object.assign({}, state.settings.checks);
     o.above5Cr = state.settings.above5Cr;
     o.turnover = state.settings.turnoverKnown ? state.settings.turnover : null;
+    // Options the engine does not read yet are harmless: it ignores what it
+    // does not know, and this keeps the shape the same the day it does.
+    o.skipBlank = !!state.options.skipBlank;
     o.edits = Object.keys(state.overrides).map(function (p) { return { path: p, value: state.overrides[p] }; });
     o.duplicateRemovals = state.removals.slice();
+    // { path: '$ .b2b[0].inv[3]', identity: { ... } } — the engine is free to
+    // match by either today; the UI resolves by identity before calling.
+    o.deletions = state.deletions.map(function (d) { return { path: d.path, identity: d.identity }; });
+    // The engine does not implement additions. It is passed anyway so the
+    // shape is documented; the render layer is what actually shows them.
+    o.additions = state.additions.map(function (a) {
+      return { section: a.section, row: a.row, at: a.path };
+    });
     return o;
   }
 
@@ -165,11 +185,157 @@
       return { name: f.name, size: f.size, json: f.json };
     }), coreOptions());
 
+    // Deletions and additions are structural: the engine edits values but
+    // does not (yet) remove or insert rows. Apply them here, after the merge,
+    // so state.result.output and the downloaded outputText agree with the
+    // table. Idempotent: a row is removed by identity only when it is present,
+    // so running this after an engine that also honours deletions is a no-op.
+    applyRowStructure(state.result);
+
     var sections = state.result.report.sections;
     if (!state.section || !sections.some(function (s) { return s.key === state.section; })) {
       state.section = sections.length ? sections[0].key : null;
     }
   }
+
+  function applyRowStructure(result) {
+    var out = result.output;
+    if (!out) return;
+    var changed = false;
+
+    // 1. Deletions. Match by the recorded identity; fall back to the exact
+    //    path when the row had no identity (or identities collide).
+    state.deletions.forEach(function (del) {
+      if (!del || !del.section) return;
+      var meta = SECTION_BY_KEY[del.section];
+      if (!meta) return;
+      var base = out[del.section];
+      var hasIdentity = del.identity && Object.keys(del.identity.keys || {}).length;
+      if (meta.kind === 'hsn') {
+        var table = del.table || 'hsn_b2b';
+        var harr = out.hsn && out.hsn[table];
+        if (!Array.isArray(harr)) return;
+        var hi = findIndexByIdentity(harr, del.identity, hasIdentity);
+        if (hi !== -1 && !isAddedRow(harr[hi])) { harr.splice(hi, 1); changed = true; }
+      } else if (addGrouped(del.section)) {
+        var groups = Array.isArray(base) ? base : [];
+        var childProp2 = meta.childProp;
+        var keyProp = meta.groupProp;
+        var grpKey = hasIdentity ? del.identity.keys[keyProp] : null;
+        var removed = false;
+        for (var gi = 0; gi < groups.length && !removed; gi++) {
+          var grp = groups[gi];
+          if (!grp || !Array.isArray(grp[childProp2])) continue;
+          if (grpKey !== undefined && String(grp[keyProp]) !== String(grpKey)) continue;
+          var kids = grp[childProp2];
+          for (var ki = 0; ki < kids.length; ki++) {
+            var childIdentity = hasIdentity ? pick(kids[ki], Object.keys(del.identity.keys)) : null;
+            if (hasIdentity ? sameIdentity(childIdentity, del.identity.keys) : false) {
+              kids.splice(ki, 1);
+              removed = true;
+              break;
+            }
+          }
+        }
+        if (removed) changed = true;
+      } else if (Array.isArray(base)) {
+        var fi = findIndexByIdentity(base, del.identity, hasIdentity);
+        if (fi !== -1 && !isAddedRow(base[fi])) { base.splice(fi, 1); changed = true; }
+      }
+    });
+    pruneEmptyAfterStructure(out);
+
+    // 2. Additions. Append each blank row to the end of its table / array,
+    //    swapping the placeholder key for an empty string (never persisted).
+    state.additions.forEach(function (a) {
+      if (!a || !a.section) return;
+      var meta = SECTION_BY_KEY[a.section];
+      if (!meta) return;
+      if (a.section === 'hsn') {
+        var table = a.table || 'hsn_b2b';
+        out.hsn = out.hsn || {};
+        out.hsn[table] = Array.isArray(out.hsn[table]) ? out.hsn[table] : [];
+        out.hsn[table].push(cleanAdded(a.row));
+        changed = true;
+      } else if (addGrouped(a.section)) {
+        var groups = Array.isArray(out[a.section]) ? out[a.section] : [];
+        var key = meta.groupProp, childProp = meta.childProp;
+        var target = null;
+        groups.forEach(function (g) { if (!target && g && g[key] === a.row.group[key]) target = g; });
+        if (!target) { target = cloneRow(a.row.group); target[childProp] = []; groups.push(target); }
+        target[childProp] = Array.isArray(target[childProp]) ? target[childProp] : [];
+        target[childProp].push(cleanAdded(a.row.child));
+        out[a.section] = groups;
+        changed = true;
+      } else {
+        out[a.section] = Array.isArray(out[a.section]) ? out[a.section] : [];
+        out[a.section].push(cleanAdded(a.row));
+        changed = true;
+      }
+    });
+
+    if (!changed) return;
+    // Re-serialize so the download (outputText) carries the same rows the
+    // table shows. Same indent/newline rules as the engine.
+    var indentOption = state.options.indent;
+    var indent = indentOption === 'tab' ? '\t' : (Number(indentOption) === 2 ? 2 : 4);
+    result.outputText = JSON.stringify(out, null, indent) + (state.options.trailingNewline ? '\n' : '');
+  }
+
+  function findIndexByIdentity(arr, identity, hasIdentity) {
+    if (hasIdentity) {
+      for (var i = 0; i < arr.length; i++) {
+        if (arr[i] && sameIdentity(pick(arr[i], Object.keys(identity.keys)), identity.keys)) return i;
+      }
+    }
+    return -1;
+  }
+
+  function cleanAdded(row) {
+    var copy = cloneRow(row);
+    if (copy.hsn_sc === NEW_KEY) copy.hsn_sc = '';
+    if (copy.inum === NEW_KEY) copy.inum = '';
+    if (copy.nt_num === NEW_KEY) copy.nt_num = '';
+    if (copy.ctin === NEW_KEY) copy.ctin = '';
+    if (copy.pos === NEW_KEY) copy.pos = '';
+    if (copy.exp_typ === NEW_KEY) copy.exp_typ = '';
+    return copy;
+  }
+
+  function pruneEmptyAfterStructure(out) {
+    ['b2b', 'b2ba', 'b2cl', 'b2cla', 'exp', 'expa', 'cdnr', 'cdnra'].forEach(function (k) {
+      if (!Array.isArray(out[k])) return;
+      var meta = SECTION_BY_KEY[k];
+      out[k] = out[k].filter(function (g) { return g && Array.isArray(g[meta.childProp]) && g[meta.childProp].length; });
+      if (!out[k].length) delete out[k];
+    });
+    Object.keys(out).forEach(function (k) {
+      if (Array.isArray(out[k]) && !out[k].length) delete out[k];
+    });
+    if (out.hsn && typeof out.hsn === 'object') {
+      ['hsn_b2b', 'hsn_b2c', 'data'].forEach(function (t) {
+        if (Array.isArray(out.hsn[t]) && !out.hsn[t].length) delete out.hsn[t];
+      });
+      if (!Object.keys(out.hsn).length) delete out.hsn;
+    }
+  }
+
+  function sameIdentity(a, b) {
+    if (!a || !b) return false;
+    var ka = Object.keys(a).sort();
+    var kb = Object.keys(b).sort();
+    if (ka.join('|') !== kb.join('|') || !ka.length) return false;
+    return ka.every(function (k) { return String(a[k]) === String(b[k]); });
+  }
+
+  function pick(o, keys) {
+    var out = {};
+    (keys || []).forEach(function (k) { if (o && o[k] !== undefined) out[k] = o[k]; });
+    return out;
+  }
+
+  function cloneRow(row) { return JSON.parse(JSON.stringify(row)); }
+
 
   function showUploadError(message) {
     var el = $('#uploadError');
@@ -184,6 +350,9 @@
   function addFiles(fileList) {
     var incoming = Array.prototype.slice.call(fileList || []);
     if (!incoming.length) return;
+    // A new file can change the month or the GSTIN; any earlier period
+    // confirmation no longer applies to the set.
+    state.options.periodConfirmed = false;
 
     var accepted = [];
     var rejected = [];
@@ -297,8 +466,9 @@
         isDemo: true
       };
     });
-    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false };
+    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false, skipBlank: false, periodConfirmed: false };
     state.section = null;
+    resetRowEdits();
     compute();
     state.tab = 'overview';
     renderAll();
@@ -308,6 +478,7 @@
 
   function removeFile(id) {
     state.files = state.files.filter(function (f) { return f.id !== id; });
+    state.options.periodConfirmed = false;
     if (!state.files.length) {
       state.result = null;
       state.section = null;
@@ -331,7 +502,8 @@
     state.files = [];
     state.result = null;
     state.section = null;
-    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false };
+    state.options = { gstin: '', fp: '', version: '', strategy: 'sum', strict: true, duplicatePolicy: 'sum', indent: 4, trailingNewline: false, skipBlank: false, periodConfirmed: false };
+    resetRowEdits();
     showUploadError('');
     renderAll();
   }
@@ -354,6 +526,8 @@
     if (!workspace) return;
     var result = state.result;
 
+    var siteHeader = document.getElementById('siteHeader');
+    if (siteHeader) siteHeader.classList.toggle('is-working', !!result);
     if (!result) {
       workspace.hidden = true;
       return;
@@ -435,8 +609,51 @@
       note = 'GSTIN verified · ' + Core.fpLabel(fp);
     }
 
+    // A GSTIN mismatch means two clients, not a merge. Say so once, loudly,
+    // above everything else — not as another line in a list of conflicts.
+    var gstinClash = identity.gstinConflict;
+    var gstinAlert = '';
+    if (gstinClash) {
+      var byFile = Object.keys(gstinClash.filesByGstin || {}).map(function (g) {
+        return '<li><span class="mono">' + esc(g) + '</span> &larr; ' +
+          esc(gstinClash.filesByGstin[g].join(', ')) + '</li>';
+      }).join('');
+      gstinAlert = '<div class="identity-alert" role="alert">' +
+        '<div class="identity-alert-head">' + icon('alert') + ' These files belong to ' +
+        gstinClash.gstins.length + ' different GSTINs</div>' +
+        '<p>One GST return can only be filed for <b>one GSTIN</b>. This is very likely ' +
+        '<b>two different clients</b>, not one return to merge.</p>' +
+        '<ul class="identity-alert-files">' + byFile + '</ul>' +
+        '<p>To continue you must remove the files that are not part of this return. If you do ' +
+        'need the other GSTIN, file it as a separate return.</p>' +
+        '</div>';
+    }
+
+    // One GSTIN, several months: probably a quarter or a corrected filing. The
+    // latest month becomes the period, but only once the user confirms it.
+    var periodClash = identity.periodConflict;
+    var periodAlert = '';
+    if (periodClash && !identity.periodConfirmed) {
+      periodAlert = '<div class="identity-alert warn" role="alert">' +
+        '<div class="identity-alert-head">' + icon('alert') + ' ' + periodClash.periods.length +
+        ' return periods in one GSTIN</div>' +
+        '<p>These files cover <b>' + esc(periodClash.labels.join(', ')) + '</b>. If you are combining ' +
+        'months to cover a quarter or a corrected filing, the return period should be the ' +
+        '<b>latest</b> one: <b>' + esc(periodClash.proposedLabel) + '</b>.</p>' +
+        '<div class="identity-alert-actions">' +
+        '<button class="btn btn-primary btn-sm" data-action="confirm-period">' + icon('check') +
+        'Use ' + esc(periodClash.proposedLabel) + '</button>' +
+        '<button class="btn btn-ghost btn-sm" data-action="cancel-period">Choose another period</button>' +
+        '</div></div>';
+    }
+
     var conflicts = (identity.conflicts || []).filter(function (c) {
-      return c.field === 'gstin' || c.field === 'fp';
+      if (c.field !== 'gstin' && c.field !== 'fp') return false;
+      // Already stated in full by the banners above; repeating the raw
+      // conflict lines underneath just adds noise.
+      if (gstinClash) return false;
+      if (periodClash && !identity.periodConfirmed) return false;
+      return true;
     });
     var overridden = identity.overridden || {};
     if (overridden.gstin || overridden.fp) {
@@ -446,7 +663,7 @@
       }]);
     }
 
-    el.innerHTML =
+    el.innerHTML = gstinAlert + periodAlert +
       '<div class="identity-title">' + icon('merge') + 'Return identity</div>' +
       '<div class="field-inline"><label for="identityGstin">GSTIN</label>' +
         '<input class="input gstin" id="identityGstin" list="gstinOptions" spellcheck="false" autocomplete="off" value="' + attr(gstin) + '" placeholder="27ZZZZZ9999Z1Z8">' +
@@ -501,6 +718,29 @@
       '<button class="icon-btn" data-action="add-files" title="Add files" aria-label="Add files">' + icon('plus') + '</button>' +
       '<button class="icon-btn" data-action="clear-all" title="Clear all files" aria-label="Clear all files">' + icon('trash') + '</button>' +
     '</div>';
+  }
+
+  function switchTab(key) {
+    if (!key) return;
+    state.tab = key;
+    renderAll();
+    // Keep the work in view: scroll the workspace top under the sticky header
+    // instead of jumping to an unrelated section or staying at the footer.
+    var sticky = document.querySelector('.tabs') || document.querySelector('.tabbar');
+    var stickyH = sticky ? sticky.getBoundingClientRect().height : 0;
+    var panel = document.getElementById('tabContent');
+    if (panel && window.scrollY > 4) {
+      // Put the start of the tab's content under the sticky tab bar, so the
+      // user sees the new tab from its first line, not the middle of it.
+      var target = panel.getBoundingClientRect().top + window.scrollY - stickyH - 12;
+      window.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    }
+    var panel = document.getElementById('tabContent');
+    if (panel && panel.querySelector('[role="tab"], button, input')) {
+      // move focus to the panel heading so keyboard users follow the change
+      var h = panel.querySelector('h2');
+      if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+    }
   }
 
   function renderTab(result) {
@@ -1036,13 +1276,374 @@
       (isNum ? 'class="cell-input num' + (overridden ? ' is-edited' : '') + '"' : '') + ' title="Edit ' + attr(field.path) + '">';
   }
 
-  function renderEditable(meta, value, extraSummary) {
-    var cells = Core.sectionCells(meta, value);
-    var MAX = 300;
+  // ---------------------------------------------------------------------------
+  // Row editing: delete, add, merge (Edit tab)
+  //
+  // HOW ADDITIONS WORK. The engine has no "add a row" operation, so the UI
+  // keeps its own list of added rows (state.additions) and lays them over the
+  // engine output whenever it renders (overlaySection). An added row is an
+  // ordinary row object whose key field holds a placeholder:
+  //   b2b / cdnr ... the group key (ctin) AND the child key (inum / nt_num)
+  //   others         the section's first identity field (pos, hsn_sc, ...)
+  // The user fills the real values through the normal input, which records
+  // state.overrides under the row's real path. Added rows are always appended
+  // to the end of their array/table, where their live index is stable, so a
+  // number edit is recorded under the rendered (== live) path and goes through
+  // the engine's applyEdits exactly like a merged row. What this means in
+  // practice: the table and the downloaded JSON agree, but the engine's
+  // report (totals, checks) does not know the added row exists until the edit
+  // touches a merged row. See the report for the full caveat list.
+  // ---------------------------------------------------------------------------
 
-    // The HSN section is three separate tables sharing one key. Editing them
-    // as one list hides which table a row belongs to, so split it: each table
-    // gets its own block, its own count and its own reset.
+  var NEW_KEY = '__NEW-NEW-ROW__';
+  var GROUPED = { b2b: 1, b2ba: 1, b2cl: 1, b2cla: 1, exp: 1, expa: 1, cdnr: 1, cdnra: 1 };
+  var HSN_TABLES = ['hsn_b2b', 'hsn_b2c', 'data'];
+
+  function addGrouped(section) { return !!GROUPED[section]; }
+
+  var ADD_GROUPED_ROW = {
+    b2b: { group: { ctin: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, pos: '', rchrg: 'N', inv_typ: 'R', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 } }] }; } },
+    b2ba: { group: { ctin: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, pos: '', inv_typ: 'R', oinum: '', oidt: '', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 } }] }; } },
+    b2cl: { group: { pos: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, csamt: 0 } }] }; } },
+    b2cla: { group: { pos: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, oinum: '', oidt: '', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, csamt: 0 } }] }; } },
+    exp: { group: { exp_typ: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, csamt: 0 } }] }; } },
+    expa: { group: { exp_typ: NEW_KEY }, child: function () { return { inum: NEW_KEY, idt: '', val: 0, oinum: '', oidt: '', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, csamt: 0 } }] }; } },
+    cdnr: { group: { ctin: NEW_KEY }, child: function () { return { nt_num: NEW_KEY, nt_dt: '', ntty: 'C', val: 0, pos: '', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 } }] }; } },
+    cdnra: { group: { ctin: NEW_KEY }, child: function () { return { nt_num: NEW_KEY, nt_dt: '', ntty: 'C', onum: '', odt: '', val: 0, pos: '', itms: [{ num: 1, itm_det: { rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 } }] }; } }
+  };
+
+  // Flat / summary sections: one row, keyed by the first identity field.
+  var ADD_FLAT_ROW = {
+    b2cs: { pos: NEW_KEY, sply_ty: 'INTER', typ: 'OE', rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    b2csa: { pos: NEW_KEY, sply_ty: 'INTER', typ: 'OE', rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    cdnur: { typ: 'B2CL', nt_num: NEW_KEY, nt_dt: '', pos: '', val: 0, rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    cdnura: { typ: 'B2CL', nt_num: NEW_KEY, ont_num: '', nt_dt: '', pos: '', val: 0, rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    at: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    atadj: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    ata: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    atadja: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    txpd: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    txpda: { pos: NEW_KEY, sply_ty: 'INTER', rt: 0, ad_amt: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+    nil: { txval: 1, nil_amt: 0, expt_amt: 0, ngsup_amt: 0 }
+  };
+
+  // The fields that name a row. Deletions are resolved against these, so a
+  // path that has shifted because a sibling vanished cannot hide the wrong row.
+  var IDENTITY_KEYS = {
+    b2b: ['ctin', 'inum'],
+    b2ba: ['ctin', 'oinum', 'oidt'],
+    cdnr: ['ctin', 'nt_num', 'ntty'],
+    cdnra: ['ctin', 'ont_num', 'ontty'],
+    b2cs: ['pos', 'typ', 'sply_ty', 'rt'],
+    b2csa: ['pos', 'typ', 'sply_ty', 'rt'],
+    b2cl: ['pos', 'inum'],
+    b2cla: ['pos', 'oinum', 'oidt'],
+    exp: ['exp_typ', 'inum'],
+    expa: ['exp_typ', 'oinum', 'oidt'],
+    hsn: ['hsn_sc', 'uqc', 'rt', 'num'],
+    nil: ['txval'],
+    cdnur: ['typ', 'nt_num'],
+    cdnura: ['typ', 'ont_num'],
+    at: ['pos', 'sply_ty', 'rt'],
+    atadj: ['pos', 'sply_ty', 'rt'],
+    ata: ['pos', 'sply_ty', 'rt'],
+    atadja: ['pos', 'sply_ty', 'rt'],
+    txpd: ['pos', 'sply_ty', 'rt'],
+    txpda: ['pos', 'sply_ty', 'rt']
+  };
+
+  function identityFor(section, row, path) {
+    return { path: path, keys: pick(row, IDENTITY_KEYS[section] || ['num']) };
+  }
+
+  // ---- Additions and deletions state ----------------------------------------
+
+  function resetRowEdits() {
+    state.overrides = {};
+    state.removals = [];
+    state.deletions = [];
+    state.additions = [];
+  }
+
+  function blankFor(section, table) {
+    var g = ADD_GROUPED_ROW[section];
+    if (g) return { group: cloneRow(g.group), child: g.child() };
+    if (section === 'hsn') {
+      return cloneRow({ num: 1, hsn_sc: NEW_KEY, uqc: 'OTH', rt: 0, txval: 0, qty: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, desc: '' });
+    }
+    var row = cloneRow(ADD_FLAT_ROW[section] || {});
+    if (section === 'nil') {
+      var nilRows = ((state.result.output || {}).nil || {}).inv || [];
+      row.txval = nilRows.reduce(function (m, r) { return Math.max(m, Number(r && r.txval) || 0); }, 0) + 1;
+    }
+    return row;
+  }
+
+  function addRow(section, table) {
+    var meta = SECTION_BY_KEY[section];
+    if (!meta) return;
+    if (section === 'hsn') {
+      var t = table || findHsnTable();
+      var blank = blankFor('hsn', t);
+      var arr = ((state.result.output || {}).hsn || {})[t] || [];
+      blank.num = arr.reduce(function (m, r) { return Math.max(m, Number(r && r.num) || 0); }, 0) + 1;
+      state.additions.push({ id: 'add-' + (++uidSeq), section: section, table: t, row: blank });
+    } else {
+      var row = blankFor(section, null);
+      state.additions.push({ id: 'add-' + (++uidSeq), section: section, table: null, row: row });
+    }
+    compute();
+    renderAll();
+    toast('Row added — fill its key field');
+  }
+
+  function findHsnTable() {
+    var hsn = (state.result.output || {}).hsn || {};
+    return HSN_TABLES.filter(function (k) { return Array.isArray(hsn[k]); })[0] || 'hsn_b2b';
+  }
+
+  // ---- Overlay: render rows + deletions --------------------------------------
+
+  // Merge the user's additions into a deep copy of the section. Merged rows
+  // keep the engine's order (which is the order paths reference); added rows
+  // always take the last slot of their table / group / array. The returned
+  // map lets a rendered path on an added row be spoken as its live path.
+  function overlaySection(meta) {
+    var base = state.result.output[meta.key];
+    var work = base === undefined ? undefined : JSON.parse(JSON.stringify(base));
+    var pages = [];
+    var mine = state.additions.filter(function (a) { return a.section === meta.key; });
+
+    if (meta.kind === 'hsn') {
+      var hsn = (work && typeof work === 'object' && !Array.isArray(work)) ? work : {};
+      mine.forEach(function (a) {
+        if (!a.table) a.table = findHsnTable();
+        hsn[a.table] = hsn[a.table] || [];
+        hsn[a.table].push(a.row);
+      });
+      HSN_TABLES.forEach(function (t) {
+        var arr = hsn[t];
+        if (!Array.isArray(arr) || !arr.length) return;
+        arr.forEach(function (row, i) {
+          pages.push({
+            path: '$.hsn.' + t + '[' + i + ']', section: meta.key, table: t,
+            vals: row, added: isAddedRow(row)
+          });
+        });
+      });
+    } else if (addGrouped(meta.key)) {
+      var groups = Array.isArray(work) ? work : [];
+      // Additions to a grouped section: each is one invoice / note under a
+      // group. The group is found by its key, or a NEW_KEY group appended.
+      mine.forEach(function (a) {
+        var key = meta.groupProp, childProp = meta.childProp;
+        var target = null;
+        groups.forEach(function (g) { if (!target && g[key] === a.row.group[key]) target = g; });
+        if (target) {
+          target[childProp] = Array.isArray(target[childProp]) ? target[childProp] : [];
+          target[childProp].push(a.row.child);
+        } else {
+          var ng = cloneRow(a.row.group);
+          ng[childProp] = [a.row.child];
+          groups.push(ng);
+        }
+      });
+      groups.forEach(function (row, gi) {
+        if (!row || typeof row !== 'object') return;
+        var gpath = '$.' + meta.key + '[' + gi + ']';
+        var groupVals = pick(row, [meta.groupProp]);
+        var kids = Array.isArray(row[meta.childProp]) ? row[meta.childProp] : [];
+        kids.forEach(function (child, ci) {
+          if (!child || typeof child !== 'object') return;
+          pages.push({
+            path: gpath + '.' + meta.childProp + '[' + ci + ']', section: meta.key, table: null,
+            vals: Object.assign({}, groupVals, child), groupVals: groupVals,
+            added: isAddedRow(child) || isAddedRow(row)
+          });
+        });
+      });
+    } else {
+      var flat = Array.isArray(work) ? work : [];
+      mine.forEach(function (a) { flat.push(a.row); });
+      flat.forEach(function (row, i) {
+        if (!row || typeof row !== 'object') return;
+        pages.push({ path: '$.' + meta.key + '[' + i + ']', section: meta.key, table: null, vals: row, added: isAddedRow(row) });
+      });
+    }
+
+    // Resolve deletions. Identity first (a shifted index cannot hide the wrong
+    // row); path only when no identity was recorded or identities collide.
+    var ids = pages.map(function (p) { return identityFor(meta.key, p.vals, p.path); });
+    state.deletions.forEach(function (del) {
+      if (!del || del.section !== meta.key) return;
+      var match = -1;
+      if (del.identity && objKeysLength(del.identity.keys)) {
+        var hits = [];
+        ids.forEach(function (id, i) { if (sameIdentity(id.keys, del.identity.keys)) hits.push(i); });
+        if (hits.length === 1) match = hits[0];
+        else if (hits.length > 1) {
+          for (var j = 0; j < pages.length; j++) {
+            if (pages[j].path === del.path) { match = j; break; }
+          }
+        }
+      } else {
+        for (var q = 0; q < pages.length; q++) {
+          if (pages[q].path === del.path) { match = q; break; }
+        }
+      }
+      if (match !== -1 && !pages[match].added) pages[match].deleted = true;
+    });
+
+    return pages.filter(function (p) { return !p.deleted; });
+  }
+
+  // Live path of an added row: it always sits at the last slot of its array
+  // (the engine keeps our appended rows last on every recompute). Deletions
+  // are applied by the engine before edits, so the path only shifts when a
+  // merged row following the addition is deleted — but the addition is last,
+  // so there is nothing after it to delete. When a NEW ctin group is created
+  // the group is appended at the end, so its live index is the group count.
+  function livePathForAddition(a) {
+    if (a.section === 'hsn') {
+      var arr = ((state.result.output || {}).hsn || {})[a.table] || [];
+      return '$.hsn.' + a.table + '[' + (arr.length - 1) + ']';
+    }
+    if (addGrouped(a.section)) {
+      var key = SECTION_BY_KEY[a.section].groupProp, childProp = SECTION_BY_KEY[a.section].childProp;
+      var groups = (state.result.output || {})[a.section] || [];
+      var gi = -1;
+      for (var i = 0; i < groups.length; i++) if (groups[i] && groups[i][key] === a.row.group[key]) { gi = i; break; }
+      if (gi === -1) return null;
+      var kids = groups[gi][childProp] || [];
+      return '$.' + a.section + '[' + gi + '].' + childProp + '[' + (kids.length - 1) + ']';
+    }
+    var flat = (state.result.output || {})[a.section];
+    return '$.' + a.section + '[' + ((Array.isArray(flat) ? flat.length : 1) - 1) + ']';
+  }
+
+  function objKeysLength(o) { return o ? Object.keys(o).length : 0; }
+
+  function isAddedRow(row) {
+    return state.additions.some(function (a) {
+      return a.row === row || a.row.child === row || a.row.group === row;
+    });
+  }
+
+  function deleteRow(section, actionEl) {
+    var path = actionEl.getAttribute('data-path');
+    var table = actionEl.getAttribute('data-table') || null;
+    var identityJson = actionEl.getAttribute('data-identity');
+    var identity = identityJson ? JSON.parse(identityJson) : null;
+    if (!path) return;
+    // Deleting a row the user just added is simply dropping the addition; it
+    // has no counterpart in the engine output and nothing to restore.
+    var a = state.additions.filter(function (x) { return livePathForAddition(x) === path; })[0];
+    if (a) {
+      state.additions = state.additions.filter(function (x) { return x !== a; });
+      compute();
+      renderAll();
+      toast('Added row removed');
+      return;
+    }
+    // Deleting the last row of a table leaves the section empty, which looks
+    // like the editor broke. Say what happened before it disappears.
+    var meta = SECTION_BY_KEY[section];
+    var visible = meta ? overlaySection(meta).filter(function (p) { return (p.table || null) === (table || null); }) : [];
+    var isLast = visible.length <= 1;
+    state.deletions.push({ section: section, path: path, table: table, identity: identity });
+    compute();
+    renderAll();
+    toast(isLast
+      ? 'That was the last row in this table — the section is now empty. Restore brings it back.'
+      : 'Row deleted — Restore brings it back');
+  }
+
+  function restoreRows(section) {
+    state.deletions = state.deletions.filter(function (d) { return d.section !== section; });
+    compute();
+    renderAll();
+    toast('Rows restored');
+  }
+
+  // ---- Merge similar HSN rows -----------------------------------------------
+
+  function mergeHsnGroup(groupKey) {
+    var meta = SECTION_BY_KEY.hsn;
+    var visible = overlaySection(meta);
+    // The group key is table|code|rate, so the rows offered are exactly the
+    // ones the button counted: one code, one rate, any units of measure.
+    var rows = visible.filter(function (p) {
+      var code = p.vals.hsn_sc === undefined || p.vals.hsn_sc === null ? '' : String(p.vals.hsn_sc).trim();
+      return [p.table, code, p.vals.rt].join('|') === groupKey;
+    });
+    if (rows.length < 2) { toast('Need at least two rows to merge'); return; }
+    var survivor = rows[0];
+    var sum = { txval: 0, qty: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+    var desc = '';
+    rows.forEach(function (p) {
+      ['txval', 'qty', 'iamt', 'camt', 'samt', 'csamt'].forEach(function (k) {
+        var v = Number(state.overrides[p.path + '.' + k] !== undefined ? state.overrides[p.path + '.' + k] : p.vals[k]);
+        if (isFinite(v)) sum[k] += v;
+      });
+      if (!desc && p.vals.desc) desc = p.vals.desc;
+      else if (!desc && p.vals.user_desc) desc = p.vals.user_desc;
+    });
+    ['txval', 'qty', 'iamt', 'camt', 'samt', 'csamt'].forEach(function (k) {
+      sum[k] = Math.round(sum[k] * 100) / 100;
+      state.overrides[survivor.path + '.' + k] = sum[k];
+    });
+    if (desc && survivor.vals.desc !== desc) state.overrides[survivor.path + '.desc'] = desc;
+    rows.slice(1).forEach(function (p) {
+      state.deletions.push({ section: 'hsn', path: p.path, table: p.table, identity: identityFor('hsn', p.vals, p.path) });
+    });
+    compute();
+    renderAll();
+    toast('Merged ' + rows.length + ' rows into the first');
+  }
+
+  // ---- HSN row rate warning (computed here, not from the engine) -----------
+
+  function hsnRowIssue(vals) {
+    var num = function (x) { return Number(x) || 0; };
+    var round2 = function (x) { return Math.round(x * 100) / 100; };
+    var txval = num(vals.txval), rate = num(vals.rt);
+    var igst = num(vals.iamt), cgst = num(vals.camt), sgst = num(vals.samt), cess = num(vals.csamt);
+    if (!(rate > 0) || txval <= 0) {
+      if (txval > 0 && rate <= 0 && igst + cgst + sgst > 0) {
+        return { kind: 'err', text: 'Tax at nil rate', tip: 'Taxable ' + money(txval) + ' at 0% but ' + money(igst + cgst + sgst) + ' tax given.' };
+      }
+      return null;
+    }
+    var given = round2(igst + cgst + sgst + cess);
+    var expected = round2(txval * rate / 100);
+    var diff = round2(given - expected);
+    var mixed = igst > 0 && (cgst > 0 || sgst > 0);
+    var gap = 0;
+    if (mixed) {
+      var igstTaxable = round2(igst / (rate / 100));
+      var intraTaxable = txval - igstTaxable;
+      var expectCgst = round2(intraTaxable * rate / 200);
+      gap = round2(Math.abs(cgst - expectCgst) + Math.abs(sgst - expectCgst));
+    }
+    var offByRupee = Math.abs(diff) > 1;
+    var mixedGap = mixed && gap > 1;
+    if (!offByRupee && !mixedGap) return null;
+    return {
+      kind: mixedGap || offByRupee ? (Math.abs(diff) > 1 || gap > 1 ? 'warn' : 'info') : 'warn',
+      text: 'rate',
+      tip: 'Expected tax ' + money(expected) + ' (' + txval + ' × ' + rate + '%). Given ' + money(given) +
+        '. Difference ' + (diff > 0 ? '+' : '') + money(diff) + '.' +
+        (mixed && gap > 1 ? ' CGST/SGST gap ' + money(gap) + '.' : '')
+    };
+  }
+
+  // ---- Render the editable section ------------------------------------------
+
+  function renderEditable(meta, value, extraSummary) {
+    var pages = overlaySection(meta);
+    var MAX = 300;
+    var deletedForSection = state.deletions.filter(function (d) { return d.section === meta.key; }).length;
+
     var groups = meta.kind === 'hsn'
       ? [
           { table: 'hsn_b2b', title: 'B2B supplies', sub: 'Table 12 — HSN/SAC summary for registered recipients.' },
@@ -1052,18 +1653,39 @@
       : [{ table: null, title: null, sub: null }];
 
     var renderBlock = function (group) {
-      var rows = group.table === null ? cells : cells.filter(function (c) { return c.table === group.table; });
+      var rows = group.table === null ? pages : pages.filter(function (p) { return p.table === group.table; });
       var shown = rows.slice(0, MAX);
       var prefix = '$.' + meta.key;
       var editedCount = Object.keys(state.overrides).filter(function (p) {
         if (p.indexOf(prefix) !== 0) return false;
         return group.table === null || p.indexOf(prefix + '.' + group.table) === 0;
       }).length;
-      var body = shown.map(function (row) {
-        return '<tr>' +
-          '<td class="mono" style="white-space:nowrap">' + esc(row.label) + (row.index !== null ? ' ' + (row.index + 1) : '') + '</td>' +
-          row.fields.map(function (f) { return '<td>' + editCell(row, f) + '</td>'; }).join('') +
-          '</tr>';
+      // One column list for the block (union of scalar keys, in first-seen
+      // order) so an added row with a different key order still lines up.
+      var columns = [];
+      shown.forEach(function (page) {
+        Object.keys(page.vals).forEach(function (k) {
+          var v = page.vals[k];
+          if ((v === null || typeof v !== 'object') && columns.indexOf(k) === -1) columns.push(k);
+        });
+      });
+      var body = shown.map(function (page) {
+        var shownVals2 = showedVals(page);
+        var label = meta.kind === 'hsn' ? ((page.added || page.vals.hsn_sc === NEW_KEY) ? 'New' : (page.vals.hsn_sc || '')) : sectionLabel(meta.key);
+        var issue = meta.kind === 'hsn' ? hsnRowIssue(shownVals2) : null;
+        var firstCell = '<td class="mono" style="white-space:nowrap">' +
+          '<span class="row-id">' + esc(label) + (page.vals.num !== undefined && meta.kind === 'hsn' ? ' ' + esc(page.vals.num) : '') + '</span>' +
+          (issue ? '<span class="status ' + issue.kind + ' row-badge" title="' + attr(issue.tip) + '">' + icon('alert') + 'rate</span>' : '') +
+          '</td>';
+        var cells = columns.map(function (k) {
+          if (page.vals[k] === undefined) return '<td><span class="faint cell-dash" title="Not present in this row">—</span></td>';
+          return '<td>' + editCell(page, { key: k, value: page.vals[k], path: page.path + '.' + k }) + '</td>';
+        }).join('');
+        var bin = '<td class="row-bin-cell"><button class="row-bin" data-action="delete-row" data-section="' + attr(meta.key) + '" ' +
+          'data-path="' + attr(page.path) + '" data-table="' + attr(page.table || '') + '" ' +
+          'data-identity="' + attr(JSON.stringify(identityFor(meta.key, page.vals, page.path).keys)) + '" ' +
+          'title="Delete this row" aria-label="Delete this row">' + icon('trash') + '</button></td>';
+        return '<tr class="' + (page.added ? 'row-added' : '') + '">' + firstCell + cells + bin + '</tr>';
       }).join('');
       var head = group.title
         ? '<div class="edit-sub-head"><div><h3>' + esc(group.title) +
@@ -1071,26 +1693,77 @@
             '<p class="sub">' + esc(group.sub) + '</p></div>' +
             (editedCount ? '<span class="status info">' + editedCount + ' edited</span>' : '') + '</div>'
         : '';
+      var addBtn = '<button class="btn btn-ghost btn-sm edit-add" data-action="add-row" data-section="' + attr(meta.key) + '" data-table="' + attr(group.table || '') + '">' + icon('plus') + 'Add row</button>';
       if (!rows.length) {
-        return group.title ? head + '<p class="faint" style="font-size:11px;margin:4px 0 10px">No ' + esc(group.title.toLowerCase()) + ' rows in this return.</p>' : '';
+        return (group.title ? head : '') +
+          '<p class="faint" style="font-size:11px;margin:4px 0 10px">No ' + esc((group.title || sectionName(meta.key)).toLowerCase()) + ' rows in this return. ' + addBtn + '</p>';
       }
       return head +
+        (meta.kind === 'hsn' ? '<div class="hsn-merge-bar">' + hsnMergeControls(rows) + '</div>' : '') +
         '<div class="table-wrap edit-wrap"><table class="edit-table">' +
-        '<thead><tr><th>Row</th>' + (shown[0] ? shown[0].fields.map(function (f) { return '<th>' + esc(f.key) + '</th>'; }).join('') : '') + '</tr></thead>' +
+        '<thead><tr><th>Row</th>' + columns.map(function (k) { return '<th>' + esc(k) + '</th>'; }).join('') + '<th></th></tr></thead>' +
         '<tbody>' + body + '</tbody></table></div>' +
-        (rows.length > MAX ? '<p class="faint" style="font-size:11px;margin-top:6px">Showing the first ' + MAX + ' of ' + rows.length + ' rows.</p>' : '');
+        '<div class="edit-block-foot">' + addBtn +
+        (rows.length > MAX ? '<span class="faint" style="font-size:11px">Showing the first ' + MAX + ' of ' + rows.length + ' rows.</span>' : '') +
+        '</div>';
     };
 
     var totalEdited = Object.keys(state.overrides).filter(function (p) { return p.indexOf('$.' + meta.key) === 0; }).length;
     var blocks = groups.map(renderBlock).join('');
 
     return '<div class="panel-head" style="margin-top:18px"><div><h2>Edit ' + esc(meta.label) + '</h2>' +
-      '<p>Every field is editable. Changes are re-validated immediately; the JSON path is in the tooltip.' +
-      (meta.kind === 'hsn' ? ' B2B and B2C rows are edited separately, so a fix to one does not disturb the other.' : '') + '</p></div>' +
-      '<div class="panel-actions">' + (totalEdited ? '<span class="status info">' + totalEdited + ' edited</span>' +
-        '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>' : '') + '</div></div>' +
+      '<p>Every field is editable, and each row can be deleted or added. Changes are re-validated immediately; the JSON path is in the tooltip.' +
+      (meta.kind === 'hsn' ? ' Similar HSN rows sharing HSN, UQC and rate can be merged into one.' : '') + '</p></div>' +
+      '<div class="panel-actions">' + (totalEdited ? '<span class="status info">' + totalEdited + ' edited</span>' : '') +
+        (deletedForSection ? '<span class="status warn">' + deletedForSection + ' deleted</span>' +
+          '<button class="btn btn-ghost btn-sm" data-action="restore-rows" data-section="' + attr(meta.key) + '">' + icon('refresh') + 'Restore</button>' : '') +
+        (totalEdited ? '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>' : '') + '</div></div>' +
       '<div class="scroll-hint">' + icon('arrow') + 'Scroll the table sideways for more fields</div>' +
       (blocks || '<p class="empty-state">No editable rows.</p>');
+  }
+
+  // Apply the user's overrides over a row's values for display only.
+  function showedVals(page) {
+    var out = {};
+    Object.keys(page.vals).forEach(function (k) {
+      var p = page.path + '.' + k;
+      out[k] = Object.prototype.hasOwnProperty.call(state.overrides, p) ? state.overrides[p] : page.vals[k];
+    });
+    return out;
+  }
+
+  // "Merge N similar rows" buttons, one per (hsn_sc, uqc, rt) group with 2+.
+  // HSN code is the key: rows for one code combine within a table, whatever
+  // their unit of measure, and every value is added. Rows at different rates
+  // are never offered, because adding 5% and 18% turnover would change the tax.
+  function hsnMergeControls(rows) {
+    var seen = {};
+    var order = [];
+    rows.forEach(function (p) {
+      var code = p.vals.hsn_sc === undefined || p.vals.hsn_sc === null ? '' : String(p.vals.hsn_sc).trim();
+      if (!code || code === NEW_KEY) return;
+      var k = [p.table, code, p.vals.rt].join('|');
+      if (!seen[k]) {
+        seen[k] = { key: k, table: p.table, hsn: code, rt: p.vals.rt, n: 0, uqcs: [] };
+        order.push(seen[k]);
+      }
+      seen[k].n += 1;
+      if (seen[k].uqcs.indexOf(p.vals.uqc) === -1) seen[k].uqcs.push(p.vals.uqc);
+    });
+    var groups = order.filter(function (g) { return g.n >= 2; });
+    if (!groups.length) {
+      return '<span class="faint" style="font-size:11px">' +
+        'No HSN code repeats in this table, so there is nothing to combine here. ' +
+        'Use <b>Combine HSN rows with the same code</b> in Checks to do it in one step for the whole return.' +
+        '</span>';
+    }
+    return groups.map(function (g) {
+      var uqcHint = g.uqcs.length > 1 ? ' (' + g.uqcs.join(', ').replace(/, /g, ', ') + ')' : '';
+      return '<button class="chip-btn" data-action="merge-hsn" data-section="hsn" data-group="' + attr(g.key) + '" ' +
+        'title="Add txval, qty, IGST, CGST, SGST and Cess, and keep one description">' +
+        icon('merge') + 'Merge ' + g.n + ' rows of ' + esc(g.hsn) + ' at ' + esc(g.rt || 0) + '%' +
+        '<span class="faint">' + esc(uqcHint) + '</span></button>';
+    }).join('');
   }
 
   // The editing panel used to live at the bottom of the Checks tab, several
@@ -1112,17 +1785,65 @@
         esc(sr.short) + '</button>';
     }).join('');
     var totalEdited = Object.keys(state.overrides || {}).length;
+    var totalDeleted = state.deletions.length;
     el.innerHTML =
       '<div class="panel-head"><div><h2>Edit the merged return</h2>' +
         '<p>Choose a section, then change any value. Edits are re-validated immediately and recorded in the report.</p></div>' +
-        '<div class="panel-actions">' + (totalEdited
-          ? '<span class="status info">' + totalEdited + ' edited</span>' +
-            '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>'
-          : '') + '</div></div>' +
+        '<div class="panel-actions">' +
+          (totalEdited ? '<span class="status info">' + totalEdited + ' edited</span>' : '') +
+          (totalDeleted ? '<span class="status warn">' + totalDeleted + ' deleted</span>' +
+            '<button class="btn btn-ghost btn-sm" data-action="restore-all">' + icon('refresh') + 'Restore deleted</button>' : '') +
+          (totalEdited ? '<button class="btn btn-ghost btn-sm" data-action="reset-edits">' + icon('refresh') + 'Reset edits</button>' : '') +
+        '</div></div>' +
       '<div class="edit-switch">' + switcher + '</div>' +
       (editSection
-        ? renderEditable(editSection, out[editSection.key])
+        ? reconStrip(editSection) + renderEditable(editSection, out[editSection.key])
         : '<p class="empty-state">Nothing to edit yet. Add files first.</p>');
+  }
+
+  // Compact ledger-vs-HSN reconciliation on the Edit page, so a user editing
+  // HSN, B2B or B2CS does not have to switch to Checks to see the effect.
+  // Read straight from the fresh report (recomputed by compute()).
+  function reconStrip(meta) {
+    var groupsOf = {
+      b2b: ['registered'], cdnr: ['registered'], cdnra: ['registered'],
+      b2cs: ['consumer'], b2csa: ['consumer'],
+      hsn: ['registered', 'consumer', 'all']
+    };
+    var wanted = groupsOf[meta.key];
+    if (!wanted || !state.result) return '';
+    var recon = (state.result.report.checks || {}).reconciliation;
+    if (!recon || !recon.enabled || !recon.groups) return '';
+    var groups = recon.groups.filter(function (g) { return wanted.indexOf(g.id) !== -1; });
+    if (!groups.length) return '';
+    var heads = ['taxable', 'igst', 'cgst', 'sgst', 'cess'];
+    var headRows = groups.map(function (g) {
+      var h = g.heads || {};
+      return '<div class="recon-mini">' +
+        '<div class="recon-mini-title"><b>' + esc(g.label) + '</b>' +
+          (g.balanced ? statusPill('ok', 'balanced')
+            : g.hsnMissing ? statusPill('info', 'no HSN rows')
+            : statusPill('warn', 'off')) + '</div>' +
+        headRowsFor(g, heads) +
+        '</div>';
+    }).join('');
+    var anyOff = groups.some(function (g) { return !g.balanced && !g.hsnMissing; });
+    return '<div class="recon-strip' + (anyOff ? ' has-issue' : '') + '">' + headRows + '</div>';
+  }
+
+  function headRowsFor(g, heads) {
+    var h = g.heads || {};
+    return heads.map(function (k) {
+      var v = h[k];
+      if (!v) return '';
+      var tinted = !v.ok && !v.empty;
+      return '<div class="recon-mini-line' + (tinted ? ' is-off' : '') + '" title="' +
+        attr((v.label || k) + ': ledger ' + money(v.ledger) + ', HSN ' + money(v.hsn || 0) + ', difference ' + (v.diff || 0)) + '">' +
+        '<span class="rm-h">' + esc(v.label.replace(/\s*value$/i, '')) + '</span>' +
+        '<span class="rm-num">' + money(v.ledger) + '</span>' +
+        '<span class="rm-num' + (tinted ? ' off' : '') + '">' + (v.diff === null || v.diff === undefined ? '—' : ((v.diff > 0 ? '+' : '') + money(v.diff))) + '</span>' +
+        '</div>';
+    }).join('');
   }
 
   function renderChecks(result, el) {
@@ -1135,6 +1856,10 @@
       return '<label class="chk"><input type="checkbox" data-check="' + key + '"' + (settings.checks[key] ? ' checked' : '') + '> <span>' + key + '</span></label>';
     };
 
+    // The engine reports skipped blank rows on report.skips when
+    // options.skipBlank is on. Until it does, show the switch alone.
+    var skipsCount = report.skips && typeof report.skips.count === 'number' ? report.skips.count : null;
+
     var settingsCard = '<div class="check-card">' +
       '<h3>' + icon('scale') + 'Check settings</h3>' +
       '<p class="sub">Every check can be switched off. Nothing is blocked without you seeing why.</p>' +
@@ -1145,7 +1870,16 @@
       '</div>' +
       '<div class="check-settings">' + checkToggle('hsn') + checkToggle('hsnRate') + checkToggle('documents') + checkToggle('reconcile') + checkToggle('duplicates') + '</div>' +
       '<div class="check-settings">' +
+        '<label class="chk"><input type="checkbox" id="optHsnMerge"' + (state.result && state.result.report.checks.hsnMerge.enabled ? ' checked' : '') + '> <span>Combine HSN rows with the same code</span></label>' +
+      '</div>' +
+      '<div class="check-settings">' +
         '<label class="chk"><input type="checkbox" id="optDupDedupe"' + (state.options.duplicatePolicy === 'dedupe' ? ' checked' : '') + '> <span>Identical summary rows are copies (dedupe &amp; sum)</span></label>' +
+      '</div>' +
+      '<div class="check-settings">' +
+        '<label class="chk"><input type="checkbox" id="optSkipBlank"' + (state.options.skipBlank ? ' checked' : '') + '> <span>Skip blank entries</span></label>' +
+        (state.options.skipBlank && skipsCount !== null
+          ? '<span class="status neutral" title="Blank rows the merge ignored">' + skipsCount + ' blank ' + plural(skipsCount, 'row') + ' skipped</span>'
+          : '') +
       '</div>' +
       '<p class="faint" style="font-size:11px;margin-top:8px">HSN length: ' + (settings.above5Cr ? '6 digits (turnover above ₹5 crore)' : (settings.turnoverKnown && settings.turnover ? (Number(settings.turnover) > 15000000 ? '4 digits (turnover above ₹1.5 crore)' : 'no minimum (turnover up to ₹1.5 crore)') : 'not checked until turnover is known')) + '.</p>' +
       '</div>';
@@ -1298,7 +2032,99 @@
       (dupRows ? '<div class="table-wrap mini"><table><thead><tr><th>Type</th><th>Number</th><th>Recipient / POS</th><th class="num">Value</th><th>Resolve</th></tr></thead><tbody>' + dupRows + '</tbody></table></div>' : '') +
       '</div>';
 
-    var cards = '<div class="check-grid">' + settingsCard + hsnCard + rateCard + docsCard + reconCard + dupCard + '</div>';
+    // What the merge collapsed because the same key arrived in more than one
+    // file. Without this the user only sees the result, never the overlap —
+    // and "21 documents overlapped" means nothing without naming them.
+    var sd = report.sourceDuplicates || { count: 0, docs: [], summaries: [], identicalDocs: 0, conflictingDocs: 0 };
+
+    // Files exported from one return differ only by timestamp; that is the part
+    // that tells them apart, so show it and keep the full name on hover.
+    var shortFile = function (name) {
+      // Export names end with a date and time, e.g. _01042026_120000.json.
+      var m = /_(\d{2})(\d{2})(\d{4})_(\d{2})(\d{2})(\d{2})\.json$/i.exec(name);
+      if (m) return m[4] + ':' + m[5];                        // time of export
+      var t = /_(\d{6})_\d{6}\.json$/i.exec(name);
+      if (t) return t[1] + 'z';
+      return String(name).length > 22 ? String(name).slice(0, 10) + '\u2026' + String(name).slice(-8) : String(name);
+    };
+    var SECTION_LABEL = {
+      b2b: 'B2B invoice', b2ba: 'B2B amendment', b2cl: 'B2CL invoice', b2cla: 'B2CL amendment',
+      exp: 'Export invoice', expa: 'Export amendment', cdnr: 'Credit/debit note',
+      cdnra: 'Credit/debit note amendment', cdnur: 'Unregistered note', cdnura: 'Unregistered note amendment',
+      b2cs: 'B2C summary', b2csa: 'B2C summary (amendment)', nil: 'Nil/exempt',
+      'hsn.hsn_b2b': 'HSN summary (B2B)', 'hsn.hsn_b2c': 'HSN summary (B2C)', 'hsn.data': 'HSN summary (legacy)',
+      at: 'Advance received', atadj: 'Advance adjusted', txpd: 'Advance paid'
+    };
+    var sectionName = function (key) { return SECTION_LABEL[key] || key; };
+
+    // A key is the engine's join of the identifying fields. Name them so the
+    // user sees "Invoice INV-001 for 27AAAAA..." not "ctin|inum".
+    var describeKey = function (section, key) {
+      var p = String(key).split('|');
+      switch (section) {
+        case 'b2b': case 'b2ba': case 'b2cl': case 'b2cla': case 'exp': case 'expa':
+          return 'Invoice ' + (p[1] || '') + ' \u00b7 ' + (p[0] || '');
+        case 'cdnr': case 'cdnra':
+          return 'Note ' + (p[2] || '') + ' \u00b7 ' + (p[1] === 'D' ? 'debit' : 'credit') + ' \u00b7 ' + (p[0] || '');
+        case 'cdnur': case 'cdnura':
+          return 'Note ' + (p[2] || '') + ' \u00b7 ' + (p[1] === 'D' ? 'debit' : 'credit');
+        case 'b2cs': case 'b2csa':
+          return 'POS ' + (p[1] || '') + ' \u00b7 ' + (p[0] || '') + ' \u00b7 ' + (p[2] || '') + ' \u00b7 ' + (p[3] || '') + '%';
+        case 'hsn.hsn_b2b': case 'hsn.hsn_b2c': case 'hsn.data':
+          return 'HSN ' + (p[0] || '(blank)') + ' \u00b7 ' + (p[1] || '') + ' \u00b7 ' + (p[2] || '') + '%';
+        default:
+          return String(key);
+      }
+    };
+    var copyCell = function (files) {
+      return files.map(function (f) {
+        return '<span class="file-chip" title="' + attr(f) + '">' + esc(shortFile(f)) + '</span>';
+      }).join(' ') + ' <span class="faint">\u00d7' + files.length + '</span>';
+    };
+
+    var sdDocRows = (sd.docs || []).map(function (x) {
+      return '<tr' + (x.identical ? '' : ' class="row-bad"') + '>' +
+        '<td>' + esc(sectionName(x.section)) + '</td>' +
+        '<td>' + esc(describeKey(x.section, x.key)) + '</td>' +
+        '<td>' + copyCell(x.files) + '</td>' +
+        '<td>' + (x.identical ? statusPill('ok', 'same copy')
+          : statusPill('warn', (x.distinctValues ? x.distinctValues : '?') + ' different copies')) + '</td></tr>';
+    }).join('');
+
+    var sdSumRows = (sd.summaries || []).map(function (x) {
+      return '<tr' + (x.identical ? '' : ' class="row-bad"') + '>' +
+        '<td>' + esc(sectionName(x.section)) + '</td>' +
+        '<td>' + esc(describeKey(x.section, x.key)) + '</td>' +
+        '<td>' + copyCell(x.files) + '</td>' +
+        '<td>' + (x.identical ? statusPill('ok', 'same values')
+          : statusPill('warn', (x.distinctValues ? x.distinctValues : '?') + ' distinct values')) + '</td></tr>';
+    }).join('');
+
+    var sdToggleRow = function (id, label, count, open) {
+      return '<details class="sd-group"' + (open ? ' open' : '') + '><summary>' +
+        icon('chevron') + ' ' + esc(label) + ' <span class="count">' + count + '</span></summary></details>';
+    };
+
+    var sdCard = '<div class="check-card full' + (sd.conflictingDocs ? ' has-issue' : '') + '">' +
+      '<h3>' + icon('layers') + 'Duplicates between the files you added</h3>' +
+      '<p class="sub">' + (sd.count || (sd.summaries || []).length
+        ? 'The same entry arrived in more than one file. Documents were kept once so nothing is filed twice; ' +
+          'summary rows were added, because two files can carry different supplies on the same key.' +
+          (sd.conflictingDocs ? ' ' + sd.conflictingDocs + ' document(s) arrived with different values — those rows are highlighted.' : '')
+        : 'No entry appears in more than one file.') + '</p>' +
+      (sdDocRows ? '<details class="detail-box" open><summary>' + icon('chevron') +
+          ' Documents found in more than one file <span class="faint">' + sd.docs.length + '</span></summary>' +
+        '<div class="table-wrap mini"><table><thead><tr><th>Section</th><th>Entry</th><th>Found in</th><th>Copies</th></tr></thead><tbody>' +
+        sdDocRows + '</tbody></table></div></details>' : '') +
+      (sdSumRows ? '<details class="detail-box"><summary>' + icon('chevron') +
+          ' Summary rows found in more than one file <span class="faint">' + sd.summaries.length +
+          '</span>' + (sd.summaries.filter(function (x) { return !x.identical; }).length ?
+            ' <span class="status warn">' + sd.summaries.filter(function (x) { return !x.identical; }).length + ' differ</span>' : '') +
+        '</summary><div class="table-wrap mini"><table><thead><tr><th>Section</th><th>Entry</th><th>Found in</th><th>Values</th></tr></thead><tbody>' +
+        sdSumRows + '</tbody></table></div></details>' : '') +
+      '</div>';
+
+    var cards = '<div class="check-grid">' + settingsCard + hsnCard + rateCard + docsCard + reconCard + dupCard + sdCard + '</div>';
 
     var items = checkSummary(report);
     el.innerHTML =
@@ -1461,7 +2287,7 @@
       '<div class="validation-banner ' + bannerClass + '">' +
         '<div class="vb-ico">' + icon(bannerIcon) + '</div>' +
         '<div class="vb-body"><h3>' + esc(bannerTitle) + '</h3><p>' + esc(bannerText) + '</p>' + identityLine +
-        (checkItems ? '<p style="margin-top:6px"><a href="#workspace" class="link-btn" data-action="tab" data-tab="checks">' + icon('scale') +
+        (checkItems ? '<p style="margin-top:6px"><a href="#checks" class="link-btn" data-action="tab" data-tab="checks">' + icon('scale') +
           ' ' + checkItems + ' reconciliation ' + plural(checkItems, 'item') + ' still need attention — open Checks</a></p>' : '') +
         '</div>' +
       '</div>' +
@@ -1733,8 +2559,23 @@
       var action = actionEl.getAttribute('data-action');
 
       if (action === 'tab') {
-        state.tab = actionEl.getAttribute('data-tab');
-        renderAll();
+        // Stop the browser following the href. Tabs rendered as links carry
+        // href="#page-…" so they can be bookmarked; without this the hash jump
+        // lands on the marketing sections and looks like the app has gone.
+        e.preventDefault();
+        switchTab(actionEl.getAttribute('data-tab'));
+      } else if (action === 'confirm-period') {
+        state.options.periodConfirmed = true;
+        compute(); renderAll();
+      } else if (action === 'cancel-period') {
+        var f = document.getElementById('identityFp');
+        if (f) { f.focus(); f.select && f.select(); }
+      } else if (action === 'back-to-work') {
+        e.preventDefault();
+        var ws = document.getElementById('workspace');
+        if (ws && !ws.hasAttribute('hidden')) {
+          window.scrollTo({ top: Math.max(0, ws.offsetTop - 70), behavior: 'smooth' });
+        }
       } else if (action === 'section') {
         state.section = actionEl.getAttribute('data-key');
         renderAll();
@@ -1758,10 +2599,21 @@
       } else if (action === 'download-report-md') {
         downloadReportMd();
       } else if (action === 'reset-edits') {
-        state.overrides = {};
-        state.removals = [];
+        resetRowEdits();
         compute(); renderAll();
         toast('Edits cleared');
+      } else if (action === 'delete-row') {
+        deleteRow(actionEl.getAttribute('data-section'), actionEl);
+      } else if (action === 'add-row') {
+        addRow(actionEl.getAttribute('data-section'), actionEl.getAttribute('data-table') || null);
+      } else if (action === 'restore-rows') {
+        restoreRows(actionEl.getAttribute('data-section'));
+      } else if (action === 'restore-all') {
+        state.deletions = [];
+        compute(); renderAll();
+        toast('Deleted rows restored');
+      } else if (action === 'merge-hsn') {
+        mergeHsnGroup(actionEl.getAttribute('data-group'));
       } else if (action === 'toggle-all-checks') {
         var on = actionEl.getAttribute('data-on') === '1';
         state.settings.checks = { hsn: on, documents: on, reconcile: on, duplicates: on };
@@ -1780,6 +2632,7 @@
         compute(); renderAll();
       } else if (id === 'identityFp') {
         state.options.fp = e.target.value.replace(/[^0-9]/g, '').slice(0, 6);
+        state.options.periodConfirmed = !!state.options.fp;
         compute(); renderAll();
       } else if (id === 'identityVersion') {
         state.options.version = e.target.value.trim();
@@ -1807,8 +2660,14 @@
       } else if (id === 'optAbove5Cr') {
         state.settings.above5Cr = !!e.target.checked;
         compute(); renderAll();
+      } else if (id === 'optHsnMerge') {
+        state.settings.checks.hsnMerge = !!e.target.checked;
+        compute(); renderAll();
       } else if (id === 'optDupDedupe') {
         state.options.duplicatePolicy = e.target.checked ? 'dedupe' : 'sum';
+        compute(); renderAll();
+      } else if (id === 'optSkipBlank') {
+        state.options.skipBlank = !!e.target.checked;
         compute(); renderAll();
       } else if (e.target.getAttribute('data-check')) {
         var ck = e.target.getAttribute('data-check');
@@ -1845,6 +2704,18 @@
 
     var themeToggle = $('#themeToggle');
     if (themeToggle) themeToggle.addEventListener('click', toggleTheme);
+
+    // Header links to How it works / Schema / FAQ pull the user away from the
+    // work once a merge is open; create the way back here, toggle it in renderAll.
+    var nav = document.querySelector('.header-nav');
+    if (nav && !nav.querySelector('[data-action="back-to-work"]')) {
+      var back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'link-btn header-back';
+      back.setAttribute('data-action', 'back-to-work');
+      back.textContent = 'Back to work';
+      nav.insertBefore(back, nav.firstChild);
+    }
 
     var header = $('#siteHeader');
     if (header) {

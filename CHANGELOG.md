@@ -10,6 +10,53 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.7.0] — 2026-12-12
+
+Built around one real multi-file return: three exports of the same month that
+overlapped heavily, carried negative HSN values, and mixed several months.
+
+### Added
+
+- **Combine HSN rows with the same code** (Checks, off by default). Within
+  `hsn_b2b` or `hsn_b2c`, rows sharing an HSN/SAC code are combined and every
+  value added (taxable, quantity, IGST, CGST, SGST, Cess). The unit of measure
+  is no longer part of the key, so one code split across NOS and SET becomes one
+  line. Rows at different rates are never combined and are reported instead.
+- **Duplicates between the files you added**: names every document and summary
+  row that arrived in more than one file, shows which files by export time, and
+  marks the copies that differ. Previously only the count was shown.
+- **Different GSTINs block the merge** with a red banner naming which file
+  belongs to which GSTIN, because that is two clients, not one return.
+- **Several months for one GSTIN** proposes the latest month as the return
+  period and waits for confirmation, since combining months is usually a
+  quarter or a corrected filing.
+- **Convert negative entries to positive**, off by default, with a standing
+  warning that it makes the HSN wrong and must then be fixed by hand.
+- **Skip blank entries**, off by default, with a report of what was skipped.
+- Edit tab: delete a row, add a row, merge similar HSN rows, a reconciliation
+  strip showing the current difference, and a per-row badge when a row's tax
+  does not follow its rate.
+
+### Fixed
+
+- **Negative amounts were rejected.** HSN and B2CS rows legitimately carry
+  negatives when credit notes are netted in; the schema reported 25 false
+  errors on a real return and blocked the download. Any money or quantity field
+  now accepts a negative; only counts stay non-negative.
+- **Tab switching jumped to unrelated sections.** A tab rendered as a link
+  carried a hash and the browser followed it, landing the user on the marketing
+  copy. Tabs no longer navigate and now open at the top of the chosen tab.
+- The header's How it works / Schema / FAQ links hide while a merge is open and
+  become "Back to work".
+- Deleting the last row of a table now says the section is empty, instead of
+  appearing to break the editor.
+
+### Notes
+
+- Checked against gsttool.in's validator: a colon inside a description field
+  (`"V BELT: 106 SPB 1340"`) makes its parser fail with a JSON syntax error.
+  The file itself is valid. Removing the colon makes the identical file pass.
+
 ## [1.6.0] — 2026-12-11
 
 The JSON indent of the downloaded return is now a setting, defaulting to the
@@ -234,6 +281,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.7.0 | 2026-12-12 | HSN code merge, source duplicates, GSTIN/period guards, row edit controls |
 | 1.6.0 | 2026-12-11 | JSON indent is a setting (4 spaces default, matching the Offline Tool) |
 | 1.5.0 | 2026-12-11 | Edit is its own tab; the editor was buried on the Checks tab |
 | 1.4.0 | 2026-12-11 | Credit notes netted in ledger-vs-HSN, so a clean return ties |

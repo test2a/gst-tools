@@ -91,8 +91,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "pos": {
                   "type": "string",
@@ -158,24 +157,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -250,8 +244,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "pos": {
                   "type": "string",
@@ -317,24 +310,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -406,8 +394,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "diff_percent": {
                   "type": "number"
@@ -440,24 +427,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -509,8 +491,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "diff_percent": {
                   "type": "number"
@@ -543,24 +524,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -622,8 +598,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "sbpcode": {
                   "type": "string",
@@ -657,16 +632,13 @@
                         "maximum": 100
                       },
                       "txval": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       },
                       "iamt": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       },
                       "csamt": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       }
                     }
                   }
@@ -719,8 +691,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "sbpcode": {
                   "type": "string",
@@ -754,16 +725,13 @@
                         "maximum": 100
                       },
                       "txval": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       },
                       "iamt": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       },
                       "csamt": {
-                        "type": "number",
-                        "minimum": 0
+                        "type": "number"
                       }
                     }
                   }
@@ -828,24 +796,19 @@
             "maximum": 100
           },
           "txval": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           }
         }
       }
@@ -894,24 +857,19 @@
             "maximum": 100
           },
           "txval": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "omon": {
             "type": "string",
@@ -950,24 +908,19 @@
                   "maximum": 100
                 },
                 "txval": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -1002,16 +955,13 @@
                 ]
               },
               "nil_amt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "expt_amt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "ngsup_amt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -1085,8 +1035,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "pos": {
                   "type": "string",
@@ -1140,24 +1089,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -1252,8 +1196,7 @@
                   "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                 },
                 "val": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "pos": {
                   "type": "string",
@@ -1307,24 +1250,19 @@
                             "maximum": 100
                           },
                           "txval": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "iamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "camt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "samt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           },
                           "csamt": {
-                            "type": "number",
-                            "minimum": 0
+                            "type": "number"
                           }
                         }
                       }
@@ -1399,8 +1337,7 @@
             "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
           },
           "val": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "pos": {
             "type": "string",
@@ -1454,24 +1391,19 @@
                       "maximum": 100
                     },
                     "txval": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "iamt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "camt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "samt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "csamt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     }
                   }
                 }
@@ -1523,8 +1455,7 @@
             "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
           },
           "val": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "pos": {
             "type": "string",
@@ -1578,24 +1509,19 @@
                       "maximum": 100
                     },
                     "txval": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "iamt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "camt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "samt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "csamt": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     }
                   }
                 }
@@ -1642,24 +1568,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -1678,24 +1599,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -1731,24 +1647,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -1767,24 +1678,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -1821,24 +1727,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -1857,24 +1758,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -1919,24 +1815,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -1955,24 +1846,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -2016,24 +1902,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -2052,24 +1933,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -2106,24 +1982,19 @@
             "maximum": 100
           },
           "ad_amt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "iamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "camt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "samt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "csamt": {
-            "type": "number",
-            "minimum": 0
+            "type": "number"
           },
           "itms": {
             "type": "array",
@@ -2142,24 +2013,19 @@
                   "maximum": 100
                 },
                 "ad_amt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "iamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "camt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "samt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 },
                 "csamt": {
-                  "type": "number",
-                  "minimum": 0
+                  "type": "number"
                 }
               }
             }
@@ -2212,8 +2078,7 @@
                 "maxLength": 3
               },
               "qty": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "rt": {
                 "type": "number",
@@ -2221,28 +2086,22 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "val": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2280,8 +2139,7 @@
                 "maxLength": 3
               },
               "qty": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "rt": {
                 "type": "number",
@@ -2289,28 +2147,22 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "val": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2348,8 +2200,7 @@
                 "maxLength": 3
               },
               "qty": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "rt": {
                 "type": "number",
@@ -2357,28 +2208,22 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "val": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2473,24 +2318,19 @@
                 "pattern": "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
               },
               "suppval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "igst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "sgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cess": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2510,24 +2350,19 @@
                 "pattern": "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
               },
               "suppval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "igst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "sgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cess": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2553,24 +2388,19 @@
                 "pattern": "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
               },
               "suppval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "igst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "sgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cess": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2590,24 +2420,19 @@
                 "pattern": "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
               },
               "suppval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "igst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "sgst": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "cess": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2663,8 +2488,7 @@
                       "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                     },
                     "val": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "pos": {
                       "type": "string",
@@ -2730,24 +2554,19 @@
                                 "maximum": 100
                               },
                               "txval": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "iamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "camt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "samt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "csamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               }
                             }
                           }
@@ -2812,24 +2631,19 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -2879,8 +2693,7 @@
                       "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                     },
                     "val": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "pos": {
                       "type": "string",
@@ -2946,24 +2759,19 @@
                                 "maximum": 100
                               },
                               "txval": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "iamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "camt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "samt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "csamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               }
                             }
                           }
@@ -3028,24 +2836,19 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -3101,8 +2904,7 @@
                       "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                     },
                     "val": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "pos": {
                       "type": "string",
@@ -3168,24 +2970,19 @@
                                 "maximum": 100
                               },
                               "txval": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "iamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "camt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "samt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "csamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               }
                             }
                           }
@@ -3250,24 +3047,19 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }
@@ -3317,8 +3109,7 @@
                       "pattern": "^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{4}$"
                     },
                     "val": {
-                      "type": "number",
-                      "minimum": 0
+                      "type": "number"
                     },
                     "pos": {
                       "type": "string",
@@ -3384,24 +3175,19 @@
                                 "maximum": 100
                               },
                               "txval": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "iamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "camt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "samt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               },
                               "csamt": {
-                                "type": "number",
-                                "minimum": 0
+                                "type": "number"
                               }
                             }
                           }
@@ -3466,24 +3252,19 @@
                 "maximum": 100
               },
               "txval": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "iamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "camt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "samt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               },
               "csamt": {
-                "type": "number",
-                "minimum": 0
+                "type": "number"
               }
             }
           }

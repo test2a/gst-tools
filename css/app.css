@@ -2065,3 +2065,134 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
 
 /* Section switcher: a section with no rows is shown but not selectable-looking */
 .mini-tab.is-empty { opacity: .45; }
+
+/* Duplicates between files: file chips + collapsible groups */
+.file-chip { display: inline-block; font-family: var(--font-mono); font-size: 10.5px;
+  padding: 1px 5px; border-radius: 4px; background: var(--muted-bg, rgba(127,127,127,.12));
+  color: var(--muted); }
+.sd-group > summary { cursor: pointer; }
+.check-card .detail-box + .detail-box { margin-top: 8px; }
+.check-card .detail-box > summary { display: flex; align-items: center; gap: 6px; font-size: 12px;
+  font-weight: 600; cursor: pointer; padding: 6px 0; }
+.check-card .detail-box > summary .count { font-weight: 400; }
+
+/* --------------------------------------------------------------------------
+   Edit tab: row delete / add / merge, recon strip, HSN row rate badge
+   -------------------------------------------------------------------------- */
+
+/* Reconciliation strip above the editable table */
+.recon-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-soft);
+}
+.recon-strip.has-issue { border-color: color-mix(in srgb, var(--amber) 34%, var(--line)); }
+.recon-mini { flex: 1 1 180px; min-width: 0; }
+.recon-mini-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 11px; margin-bottom: 4px; color: var(--ink-soft);
+}
+.recon-mini-title .status { padding: 1px 6px; font-size: 9.5px; }
+.recon-mini-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recon-mini-line {
+  display: grid;
+  grid-template-columns: minmax(46px, 1fr) minmax(58px, 1.3fr) minmax(52px, 1fr);
+  gap: 4px;
+  align-items: baseline;
+  font-size: 10.5px;
+  padding: 1px 0;
+  border-radius: 4px;
+}
+.recon-mini-line.is-off { background: color-mix(in srgb, var(--amber) 12%, transparent); }
+.rm-h { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-soft); }
+.rm-num.off { color: var(--amber); font-weight: 650; }
+
+/* HSN merge bar */
+.hsn-merge-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.chip-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: 10.5px; font-weight: 600;
+  padding: 3px 8px; border-radius: 999px; cursor: pointer;
+}
+.chip-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+.chip-btn svg { width: 12px; height: 12px; color: var(--brand); }
+.chip-btn .faint { font-weight: 400; }
+
+/* Add row footer */
+.edit-block-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 14px; flex-wrap: wrap; }
+.edit-add svg { width: 13px; height: 13px; }
+
+/* Per-row HSN rate badge, sits next to the HSN code */
+.row-id { display: inline-flex; align-items: center; gap: 5px; }
+.row-badge { padding: 1px 6px; font-size: 9px; gap: 3px; vertical-align: middle; }
+.row-badge svg { width: 9px; height: 9px; }
+
+/* Delete (bin) button, one per row */
+.row-bin-cell { width: 1%; padding: 2px 4px !important; }
+.row-bin {
+  display: grid; place-items: center;
+  width: 24px; height: 24px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--faint);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.row-bin:hover { color: var(--rose); background: var(--rose-soft); border-color: color-mix(in srgb, var(--rose) 26%, transparent); }
+.row-bin svg { width: 13px; height: 13px; }
+
+/* A row the user added in the editor */
+.edit-table tr.row-added td { background: color-mix(in srgb, var(--blue) 7%, transparent); }
+
+@media (max-width: 560px) {
+  .recon-strip { padding: 7px 8px; gap: 6px; }
+  .recon-mini { flex: 1 1 100%; }
+  .recon-mini-line { font-size: 10px; }
+  .row-bin { width: 22px; height: 22px; }
+}
+
+/* Duplicates card on phones: drop the copies pill, keep entry + files visible */
+@media (max-width: 560px) {
+  .check-card .detail-box table { table-layout: fixed; width: 100%; }
+  .check-card .detail-box table th, .check-card .detail-box table td { padding: 5px 3px; font-size: 11px; }
+  .check-card .detail-box table th:nth-child(1), .check-card .detail-box table td:nth-child(1) { width: 22%; }
+  .check-card .detail-box table th:nth-child(2), .check-card .detail-box table td:nth-child(2) { width: 42%; }
+  .check-card .detail-box table th:nth-child(3), .check-card .detail-box table td:nth-child(3) { width: 36%; }
+  .check-card .detail-box table th:nth-child(4), .check-card .detail-box table td:nth-child(4) { display: none; }
+  .check-card .detail-box table tr.row-bad td:nth-child(1) { border-left: 3px solid var(--rose); }
+  .file-chip { font-size: 9.5px; padding: 1px 3px; }
+}
+
+/* While a merge is open, the marketing nav links get out of the way */
+.header-back { display: none; }
+.site-header.is-working .header-back { display: inline-flex; align-items: center; gap: 6px; }
+.site-header.is-working .header-nav > a { display: none; }
+
+/* Identity alerts: a GSTIN clash (two clients) and a period clash (several months) */
+.identity-alert { border: 1px solid var(--rose); border-left: 4px solid var(--rose);
+  background: color-mix(in srgb, var(--rose) 7%, transparent);
+  border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.identity-alert.warn { border-color: var(--amber); border-left-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.identity-alert-head { display: flex; align-items: center; gap: 8px; font-weight: 700;
+  font-size: 14px; margin-bottom: 6px; }
+.identity-alert-head svg { width: 18px; height: 18px; flex-shrink: 0; }
+.identity-alert > p, .identity-alert > ul { margin-left: 26px; }
+.identity-alert p { margin: 4px 0; font-size: 12.5px; line-height: 1.5; }
+.identity-alert-files { margin: 8px 0; padding-left: 18px; font-size: 12px; }
+.identity-alert-files li { margin: 2px 0; }
+.identity-alert-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .identity-alert-head { font-size: 13px; }
+  .identity-alert p { font-size: 12px; }
+}

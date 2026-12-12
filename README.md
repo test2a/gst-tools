@@ -73,6 +73,12 @@ Identity keys are the document/summary keys used by the GST return, not the posi
 
 ---
 
+## Before you merge
+
+- **Different GSTINs stop the merge.** Files from two clients can never be one return; a red banner names which file belongs to which GSTIN.
+- **Several months for one GSTIN** is allowed but needs confirmation: the latest month is proposed as the return period, since combining months is usually a quarter or a corrected filing.
+- **Blank and negative rows** are kept as found. Turning on *Skip blank entries* drops empty rows; *Convert negative entries to positive* removes negatives in one click, at the cost of breaking the HSN reconciliation, which must then be fixed by hand.
+
 ## Output format
 
 The downloaded return is indented with four spaces by default — the same as the
@@ -131,6 +137,8 @@ The **Checks** tab audits the merged return after the merge and lets you fix wha
 | **Document coverage** | Sections that carry documents (B2B, B2CL, exports, credit/debit notes) against the Table 13 document ranges. An invoice present without a matching range is flagged, per document type. | Add or edit the range; the flag clears when the range covers the documents. |
 | **Ledger vs HSN** | Taxable value of B2B + credit/debit notes vs `hsn_b2b` (registered), B2CS vs `hsn_b2c` (consumer), and both together. | See the difference and the amounts on each side, then adjust either side. Only taxable value is compared, because IGST and CGST/SGST can legitimately differ for the same supply. |
 | **Duplicate document numbers** | The same invoice or note number used under two different recipients. The portal requires document numbers to be unique. | Pick the copy to keep; the other is dropped, empty groups are removed, and the removal can be undone. |
+| **Duplicates between files** | Every document and summary row that arrived in more than one file. | Nothing to fix — it names what the merge collapsed, which files carried it, and whether the copies differed. |
+| **HSN code merge** | Rows in `hsn_b2b` or `hsn_b2c` that share an HSN/SAC code but were split by unit of measure. | Combine them into one line, adding taxable value, quantity and tax. Rows at different rates are left apart and reported. |
 
 Any field in any section can be edited in place. Edits are re-validated immediately and listed in the report with their path, old value and new value. Reset returns a field to the merged value.
 

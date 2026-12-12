@@ -1055,6 +1055,53 @@ test('sanitise is off by default and leaves data untouched', function () {
   assert.strictEqual(r.output.hsn.hsn_b2b[0].user_desc, 'V BELT: 106');
 });
 
+test('combining HSN rows does not change any total (rounding regression)', function () {
+  // Rounding after the addition used to change the total: 0.005 x 3 became
+  // 0.02 instead of 0.015, and 0.001 x 3 rounded away to 0. The reconciliation
+  // ties to these totals, so combining rows must be exactly value-neutral.
+  function row(uqc, txval, camt) {
+    return { num: 1, hsn_sc: '84099911', rt: 18, txval: txval, iamt: 0, camt: camt, samt: camt, csamt: 0, uqc: uqc, qty: 1 };
+  }
+  var cases = [
+    [row('NOS', 0.005, 0.001), row('SET', 0.005, 0.001), row('PCS', 0.005, 0.001)],
+    [row('NOS', 1000.10, 90.01), row('SET', 2000.20, 180.02)],
+    [row('NOS', 1234.56789, 111.111111), row('SET', 987.654321, 88.888888)],
+    [row('NOS', -42786, -3850.74), row('SET', 1000, 90)],
+  ];
+  cases.forEach(function (rows, i) {
+    var f = base({ hsn: { hsn_b2b: rows } });
+    var off = C.mergeFiles([{ name: 'a.json', json: f }], {});
+    var on = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } });
+    ['txval', 'camt', 'samt', 'csamt', 'qty'].forEach(function (k) {
+      var sum = function (r) {
+        return r.output.hsn.hsn_b2b.reduce(function (a, x) { return a + Number(x[k] || 0); }, 0);
+      };
+      assert.strictEqual(sum(on), sum(off),
+        'case ' + i + ': combining rows changed the ' + k + ' total');
+    });
+    assert.strictEqual(on.output.hsn.hsn_b2b.length, 1, 'case ' + i + ' should combine to one row');
+  });
+});
+
+test('combining HSN rows leaves the reconciliation identical', function () {
+  var f = base({
+    b2b: [b2bGroup(CTIN, 'R-1', 1000, '29', 18, 180)],
+    hsn: { hsn_b2b: [
+      { num: 1, hsn_sc: '84099911', rt: 18, txval: 1000, iamt: 180, camt: 0, samt: 0, csamt: 0, uqc: 'NOS', qty: 1 },
+      { num: 2, hsn_sc: '84099911', rt: 18, txval: 0.005, iamt: 0, camt: 0.001, samt: 0.001, csamt: 0, uqc: 'SET', qty: 1 }
+    ] }
+  });
+  var off = C.mergeFiles([{ name: 'a.json', json: f }], {}).report.checks.reconciliation.groups;
+  var on = C.mergeFiles([{ name: 'a.json', json: f }], { checks: { hsnMerge: true } }).report.checks.reconciliation.groups;
+  ['registered', 'consumer', 'all'].forEach(function (id, i) {
+    var a = off.filter(function (g) { return g.id === id; })[0];
+    var b = on.filter(function (g) { return g.id === id; })[0];
+    assert.strictEqual(b.heads.taxable.hsn, a.heads.taxable.hsn, id + ' taxable HSN total changed');
+    assert.strictEqual(b.heads.taxable.diff, a.heads.taxable.diff, id + ' taxable difference changed');
+    assert.strictEqual(b.balanced, a.balanced, id + ' balance changed');
+  });
+});
+
 // ---------------------------------------------------------------------------
 var failed = 0;
 tests.forEach(function (t) {

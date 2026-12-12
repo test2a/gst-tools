@@ -10,6 +10,22 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.8.1] — 2026-12-12
+
+### Fixed
+
+- **Combining HSN rows could change the totals, breaking the reconciliation.**
+  The combine step rounded after adding, so three rows of 0.005 became 0.02
+  instead of 0.015, and three rows of 0.001 of tax rounded away to nothing.
+  The reconciliation ties to those totals, so switching the option on could
+  move a return that had reconciled out of balance. Values are now summed
+  exactly, with no rounding, exactly as the merge itself treats them.
+
+- Added regression tests that compare every total (taxable, quantity, all tax
+  heads) with the option on and off across awkward decimals, negative rows and
+  long fractional values, and that assert the reconciliation is identical.
+  Checks 70 -> 72.
+
 ## [1.8.0] — 2026-12-12
 
 Text and amount fields can now be cleaned of characters that carry no meaning
@@ -310,6 +326,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.8.1 | 2026-12-12 | Fix: combining HSN rows changed totals and broke the reconciliation |
 | 1.8.0 | 2026-12-12 | Optional cleaning of text and amounts for validators that reject symbols |
 | 1.7.0 | 2026-12-12 | HSN code merge, source duplicates, GSTIN/period guards, row edit controls |
 | 1.6.0 | 2026-12-11 | JSON indent is a setting (4 spaces default, matching the Offline Tool) |

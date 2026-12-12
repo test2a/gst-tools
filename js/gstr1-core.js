@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.8.0';
+  var APP_VERSION = '1.8.1';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -3369,13 +3369,20 @@
         if (group.rows.length === 1) { out.push(group.rows[0]); return; }
         var mergedRow = clone(group.rows[0]);
         HSN_ADD_FIELDS.forEach(function (f) {
-          var sum = 0;
+          // Sum the values exactly as they stand and round once, at the end.
+          // Rounding each value first (or in paise per step) would change the
+          // total whenever a row carried more than two decimals, and the
+          // reconciliation ties to that total.
+          var total = 0;
           var any = false;
           group.rows.forEach(function (r) {
             if (r[f] !== undefined && r[f] !== null && r[f] !== '') any = true;
-            sum += numOrZero(r[f]);
+            total += numOrZero(r[f]);
           });
-          if (any) mergedRow[f] = round2(sum);
+          // No rounding: the merge itself keeps values exactly as given, and
+          // rounding here would make the combined total differ from the sum of
+          // the rows it replaced, which the reconciliation ties to.
+          if (any) mergedRow[f] = total;
         });
         ['desc', 'user_desc'].forEach(function (f) {
           if (mergedRow[f] !== undefined && String(mergedRow[f]).trim() !== '') return;

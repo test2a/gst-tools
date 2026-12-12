@@ -1870,6 +1870,7 @@
       '</div>' +
       '<div class="check-settings">' + checkToggle('hsn') + checkToggle('hsnRate') + checkToggle('documents') + checkToggle('reconcile') + checkToggle('duplicates') + '</div>' +
       '<div class="check-settings">' +
+        '<label class="chk"><input type="checkbox" id="optSanitise"' + (state.result && state.result.report.checks.sanitise.enabled ? ' checked' : '') + '> <span>Clean text and amounts (removes , : ( ) &amp; % and other symbols)</span></label>' +
         '<label class="chk"><input type="checkbox" id="optHsnMerge"' + (state.result && state.result.report.checks.hsnMerge.enabled ? ' checked' : '') + '> <span>Combine HSN rows with the same code</span></label>' +
       '</div>' +
       '<div class="check-settings">' +
@@ -2659,6 +2660,9 @@
         compute(); renderAll();
       } else if (id === 'optAbove5Cr') {
         state.settings.above5Cr = !!e.target.checked;
+        compute(); renderAll();
+      } else if (id === 'optSanitise') {
+        state.settings.checks.sanitise = !!e.target.checked;
         compute(); renderAll();
       } else if (id === 'optHsnMerge') {
         state.settings.checks.hsnMerge = !!e.target.checked;

@@ -1015,6 +1015,47 @@ test('combining HSN keeps two different codes apart and renumbers', function () 
 });
 
 // ---------------------------------------------------------------------------
+// Sanitising text and amounts
+// ---------------------------------------------------------------------------
+function cleanFile(desc, txval) {
+  return base({ hsn: { hsn_b2b: [{ num: 1, hsn_sc: '40103999', rt: 18, txval: txval,
+    iamt: 0, camt: 90, samt: 90, csamt: 0, uqc: 'NOS', qty: 1, desc: '', user_desc: desc }] } });
+}
+function cleaned(desc, txval) {
+  var r = C.mergeFiles([{ name: 'a.json', json: cleanFile(desc, txval) }], { checks: { sanitise: true } });
+  return { text: r.output.hsn.hsn_b2b[0].user_desc, txval: r.output.hsn.hsn_b2b[0].txval, report: r.report.checks.sanitise };
+}
+
+test('sanitise keeps letters, digits, space and - / . \\ only', function () {
+  var r = cleaned('V BELT: 106 SPB 1340', 1000);
+  assert.strictEqual(r.text, 'V BELT 106 SPB 1340', 'colon removed, words not glued');
+  assert.strictEqual(r.report.enabled, true);
+  assert.strictEqual(r.report.count, 1);
+
+  var keep = cleaned('Drive - 2.5/4 A-B', 1000);
+  assert.strictEqual(keep.text, 'Drive - 2.5/4 A-B', 'allowed punctuation survives');
+
+  var symbols = cleaned('Saddlery (Harness) & Co., Ltd. #1 @50%', 1000);
+  assert.strictEqual(symbols.text, 'Saddlery Harness Co. Ltd. 1 50');
+});
+
+test('sanitise turns amounts with separators into numbers', function () {
+  var a = cleaned('x', '1,234.56');
+  assert.strictEqual(a.txval, 1234.56);
+  var b = cleaned('x', '₹ 2,500');
+  assert.strictEqual(b.txval, 2500);
+  var c = cleaned('x', 'abc');
+  assert.strictEqual(c.txval, 'abc', 'not a number: left for the schema to report');
+});
+
+test('sanitise is off by default and leaves data untouched', function () {
+  var r = C.mergeFiles([{ name: 'a.json', json: cleanFile('V BELT: 106', '1,234.56') }], {});
+  assert.strictEqual(r.report.checks.sanitise.enabled, false);
+  assert.strictEqual(r.report.checks.sanitise.count, 0);
+  assert.strictEqual(r.output.hsn.hsn_b2b[0].user_desc, 'V BELT: 106');
+});
+
+// ---------------------------------------------------------------------------
 var failed = 0;
 tests.forEach(function (t) {
   try {

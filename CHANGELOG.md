@@ -10,6 +10,35 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.8.0] — 2026-12-12
+
+Text and amount fields can now be cleaned of characters that carry no meaning
+in a return and that some validators reject outright.
+
+### Added
+
+- **Clean text and amounts** (Checks, off by default). In descriptions, units
+  and supply-type labels, only letters, digits, space and `- / \ .` are kept;
+  commas, colons, brackets, `&`, `%` and the like are removed with a space left
+  in their place, so "V BELT: 106 SPB 1340" becomes "V BELT 106 SPB 1340" and
+  words are never glued together. Amounts pasted out of a spreadsheet
+  ("1,234.56", "₹ 2,500") become numbers. Every change is listed in the report.
+
+### Why
+
+- A colon inside a description makes gsttool.in's validator reject the whole
+  file as malformed JSON. On a real return, the file fails with the option off
+  and passes with it on; the JSON is valid either way, so this works around a
+  defect in that tool as much as it cleans the data.
+- Real descriptions carry commas, colons and brackets as a matter of course.
+
+### Notes
+
+- Off by default: it changes filed values, and the portal accepts these
+  characters in descriptions. Turn it on if a validator rejects your file.
+- A value that is not a number even after cleaning is left unchanged, so the
+  schema still reports it rather than silently becoming zero.
+
 ## [1.7.0] — 2026-12-12
 
 Built around one real multi-file return: three exports of the same month that
@@ -281,6 +310,7 @@ First public release, the GSTR-1 Merger.
 
 | Version | Date | Headline |
 | --- | --- | --- |
+| 1.8.0 | 2026-12-12 | Optional cleaning of text and amounts for validators that reject symbols |
 | 1.7.0 | 2026-12-12 | HSN code merge, source duplicates, GSTIN/period guards, row edit controls |
 | 1.6.0 | 2026-12-11 | JSON indent is a setting (4 spaces default, matching the Offline Tool) |
 | 1.5.0 | 2026-12-11 | Edit is its own tab; the editor was buried on the Checks tab |

@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.7.0';
+  var APP_VERSION = '1.8.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -3035,6 +3035,7 @@
     var c = (options && options.checks) || {};
     return {
       hsnMerge: c.hsnMerge === true,
+      sanitise: c.sanitise === true,
       hsn: c.hsn !== false,
       hsnRate: c.hsnRate !== false,
       documents: c.documents !== false,
@@ -3266,6 +3267,72 @@
   // ---------------------------------------------------------------------------
   var HSN_TABLES = ['hsn_b2b', 'hsn_b2c', 'data'];
   var HSN_ADD_FIELDS = ['txval', 'qty', 'iamt', 'camt', 'samt', 'csamt', 'ad_amt'];
+
+  // ---------------------------------------------------------------------------
+  // Sanitise free text and amount fields
+  //
+  // The portal and the third-party validators choke on characters that carry no
+  // meaning in a return: a colon inside a description makes one validator
+  // reject the whole file as malformed JSON, and amounts pasted out of a
+  // spreadsheet arrive as "1,234.56" or "₹1,234.56". Allow letters, digits,
+  // space and only - / \\ . as punctuation; everything else is removed (with
+  // its following space, so "V BELT: 106" becomes "V BELT 106" not "V BELT ").
+  // ---------------------------------------------------------------------------
+  var SANITISE_KEEP = /[A-Za-z0-9 \-/.\\]/;
+  var SANITISE_TEXT_FIELDS = ['desc', 'user_desc', 'ntty', 'inv_typ', 'sply_ty', 'uqc', 'exp_typ'];
+  var SANITISE_AMOUNT_FIELDS = ['txval', 'val', 'iamt', 'camt', 'samt', 'csamt', 'qty', 'ad_amt',
+    'diff_percent', 'nil_amt', 'expt_amt', 'ngsup_amt', 'suppval', 'igst', 'cgst', 'sgst', 'cess'];
+
+  function sanitiseText(value) {
+    // Replace each disallowed character with a space, then collapse runs, so a
+    // word separator is never lost: "V BELT: 106" -> "V BELT 106", and
+    // "A-B_C" -> "A-B C" while "A-B/C" keeps its allowed punctuation.
+    var text = String(value).replace(/[^A-Za-z0-9 \-/.\\]+/g, ' ');
+    return text.replace(/\s+/g, ' ').trim();
+  }
+
+  // "1,234.56", "₹1,234.56", " 1234.56 " -> 1234.56. Anything that is not a
+  // number after cleaning is left as it was, so the schema can report it.
+  function sanitiseAmount(value) {
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string') return value;
+    var cleaned = value.replace(/[^0-9.\-+]/g, '');
+    if (!/^[-+]?[0-9]*\.?[0-9]+$/.test(cleaned)) return value;
+    var n = Number(cleaned);
+    return isFinite(n) ? n : value;
+  }
+
+  function sanitiseOutput(output, on) {
+    var result = { enabled: !!on, count: 0, rows: [] };
+    if (!on || !isPlainObject(output)) return result;
+    function note(path, field, was, now) {
+      result.count += 1;
+      if (result.rows.length < 200) result.rows.push({ path: path, field: field, was: was, now: now });
+    }
+    function walk(node, path) {
+      if (Array.isArray(node)) {
+        node.forEach(function (child, i) { walk(child, path + '[' + i + ']'); });
+        return;
+      }
+      if (!isPlainObject(node)) return;
+      Object.keys(node).forEach(function (k) {
+        var v = node[k];
+        var childPath = path + '.' + k;
+        if (isPlainObject(v) || Array.isArray(v)) { walk(v, childPath); return; }
+        if (SANITISE_TEXT_FIELDS.indexOf(k) !== -1 && typeof v === 'string' && v !== '') {
+          var t = sanitiseText(v);
+          if (t !== v) { node[k] = t; note(childPath, k, v, t); }
+          return;
+        }
+        if (SANITISE_AMOUNT_FIELDS.indexOf(k) !== -1) {
+          var a = sanitiseAmount(v);
+          if (a !== v) { node[k] = a; note(childPath, k, v, a); }
+        }
+      });
+    }
+    walk(output, '$');
+    return result;
+  }
 
   function mergeHsnByCode(checks, output) {
     var result = { enabled: checks === true, count: 0, removed: 0, tables: [], blocked: [] };
@@ -4074,6 +4141,7 @@
     var output = finaliseOutput(merged, identity, options, ctx);
     // Combining HSN rows by code runs before every check, so the checks see
     // the file the user will actually file.
+    var sanitiseResult = sanitiseOutput(output, !!(options.checks && options.checks.sanitise === true));
     var hsnMerge = mergeHsnByCode(!!(options.checks && options.checks.hsnMerge === true), output);
     // Snapshot before user resolutions so the duplicate list stays reversible.
     var outputBeforeResolutions = JSON.parse(JSON.stringify(output));
@@ -4313,6 +4381,7 @@
         settings: checks,
         hsn: hsnCheck,
         hsnMerge: hsnMerge,
+        sanitise: sanitiseResult,
         hsnRate: hsnRateCheck,
         documents: docCoverage,
         reconciliation: recon,

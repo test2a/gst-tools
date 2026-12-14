@@ -1,0 +1,584 @@
+/* ==========================================================================
+   GSTR-9 HSN Summary — page-specific styles
+   Built on css/app.css: same tokens, same light/dark themes, same buttons.
+   The classes here exist only where the merger has no equivalent.
+   ========================================================================== */
+
+.hsn-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+/* ---- header stats ------------------------------------------------------- */
+
+.hsn-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hsn-summary .stat-card { box-shadow: none; }
+
+@media (max-width: 860px) {
+  .hsn-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---- import ------------------------------------------------------------- */
+
+.import-bar {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  background: var(--card-soft);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.import-bar.is-over {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 6%, var(--card));
+}
+
+.import-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.import-head h2 {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.import-head p {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+  max-width: 640px;
+}
+
+.import-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.import-text {
+  width: 100%;
+  margin-top: 10px;
+  min-height: 108px;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--card);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  padding: 10px 12px;
+  tab-size: 14;
+  white-space: pre;
+  overflow: auto;
+}
+
+.import-text:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+}
+
+.import-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+
+.import-hint {
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.import-hint code,
+.hsn-note .mono,
+.import-file-note code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-deep);
+}
+
+.import-file-note { display: block; margin-top: 2px; color: var(--faint); }
+
+.import-sheet { flex: 0 0 auto; }
+
+.import-sheet .input { height: 32px; min-width: 180px; }
+
+.import-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: var(--radius-xs);
+  padding: 8px 10px;
+}
+
+.import-message.ok {
+  color: var(--green);
+  background: var(--green-soft);
+  border: 1px solid color-mix(in srgb, var(--green) 24%, transparent);
+}
+
+.import-message.err {
+  color: var(--rose);
+  background: var(--rose-soft);
+  border: 1px solid color-mix(in srgb, var(--rose) 24%, transparent);
+}
+
+.import-message svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; }
+
+.import-message.hidden { display: none; }
+
+/* ---- toolbar ------------------------------------------------------------ */
+
+.hsn-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.hsn-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+}
+
+.hsn-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.hsn-tab[aria-selected="true"] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.hsn-tab .count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-deep);
+  color: var(--muted);
+  text-align: center;
+}
+
+.hsn-tab[aria-selected="true"] .count {
+  background: var(--brand-soft);
+  color: var(--brand-deep);
+}
+
+.hsn-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.hsn-actions .btn svg { width: 13px; height: 13px; }
+
+.hsn-clear {
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+
+.hsn-clear:hover { color: var(--rose); background: var(--rose-soft); }
+
+/* ---- filter / turnover row ---------------------------------------------- */
+
+.hsn-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.filter-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 280px;
+  min-width: 200px;
+  max-width: 420px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 0 12px;
+  background: var(--card);
+}
+
+.filter-box svg { width: 14px; height: 14px; color: var(--faint); flex: 0 0 auto; }
+
+.filter-box .input {
+  border: 0;
+  background: transparent;
+  height: 34px;
+  width: 100%;
+  padding: 0;
+}
+
+.filter-box .input:focus { outline: none; box-shadow: none; }
+
+.hsn-turnover { margin-top: 0; gap: 8px; flex: 0 0 auto; }
+
+.hsn-turnover .turnover { width: 200px; height: 32px; }
+
+.grid-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1 1 300px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .hsn-filter-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .filter-box { max-width: none; flex: 0 0 auto; }
+  .hsn-turnover { flex: 0 0 auto; }
+  .grid-status { justify-content: flex-start; flex: 0 0 auto; }
+}
+
+.grid-status .sep { color: var(--faint); }
+
+.grid-status b { color: var(--ink-soft); font-weight: 650; }
+
+/* ---- the table ---------------------------------------------------------- */
+
+.hsn-table { font-size: 11.5px; }
+
+.hsn-table th {
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.hsn-table .col-idx {
+  width: 1%;
+  min-width: 30px;
+  text-align: right;
+  color: var(--faint);
+  font-size: 10.5px;
+  padding-right: 2px;
+}
+
+.hsn-table .col-wide { min-width: 190px; }
+
+.hsn-table .col-issue { width: 1%; white-space: nowrap; }
+
+.hsn-table .col-actions { width: 1%; white-space: nowrap; padding: 2px 4px !important; }
+
+.hsn-table tbody tr.row-error td {
+  background: color-mix(in srgb, var(--rose) 7%, transparent);
+}
+
+.hsn-table tbody tr.row-warning td {
+  background: color-mix(in srgb, var(--amber) 6%, transparent);
+}
+
+.hsn-table tbody tr.row-dup td {
+  background: color-mix(in srgb, var(--rose) 7%, transparent);
+}
+
+.hsn-table tbody tr.row-dup td:first-child {
+  box-shadow: inset 3px 0 0 var(--rose);
+}
+
+.hsn-table tbody tr.row-live td {
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+}
+
+.hsn-table .cell-input.is-invalid,
+.hsn-table .cell-input.is-warn {
+  border-color: color-mix(in srgb, var(--rose) 40%, transparent);
+  background: var(--rose-soft);
+}
+
+.hsn-table .cell-input.is-warn {
+  border-color: color-mix(in srgb, var(--amber) 40%, transparent);
+  background: var(--amber-soft);
+}
+
+.cell-input.mono { font-family: var(--font-mono); letter-spacing: 0.02em; }
+
+.cell-input.is-empty { border-color: var(--line-strong); border-style: dashed; }
+
+/* UQC cell: input + a status dot that says "is this a portal code" */
+.uqc-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.uqc-cell .cell-input {
+  min-width: 58px;
+  text-transform: uppercase;
+  font-family: var(--font-mono);
+}
+
+.uqc-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.uqc-dot.svc { background: var(--blue); }
+
+.uqc-dot.bad { background: var(--rose); }
+
+.issue-chip {
+  padding: 1px 7px;
+  font-size: 9.5px;
+  gap: 3px;
+  border-radius: 999px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.issue-chip svg { width: 10px; height: 10px; }
+
+.issue-chip.is-ok { cursor: default; opacity: 0.85; }
+
+/* One explanatory line under a row, only when it has findings. The line is
+   open by default (a user has to see the reason), and the badge toggles it. */
+.hsn-table tr.row-issues-line td {
+  padding: 0 10px 7px !important;
+  background: inherit;
+  border-top: 0;
+}
+
+.hsn-table tr.row-issues-line.error td { background: color-mix(in srgb, var(--rose) 5%, transparent); }
+
+.hsn-table tr.row-issues-line.warning td { background: color-mix(in srgb, var(--amber) 5%, transparent); }
+
+.hsn-table tr.row-issues-line:not(.is-closed) .issue-list { display: flex; }
+
+.hsn-table tr.row-issues-line.is-closed { display: none; }
+
+.issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.issue-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.issue-line svg { width: 12px; height: 12px; flex: 0 0 auto; margin-top: 1px; }
+
+.issue-line svg { color: var(--rose); }
+
+.row-issues-line.warning .issue-line svg { color: var(--amber); }
+
+.row-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+tr:hover .row-tools,
+tr:focus-within .row-tools { opacity: 1; }
+
+.row-tools .row-bin { width: 22px; height: 22px; }
+
+.row-tools .row-bin svg { width: 12px; height: 12px; }
+
+/* ---- notes -------------------------------------------------------------- */
+
+/* ---- the issue card ----------------------------------------------------- */
+
+.issue-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-soft);
+  overflow: hidden;
+}
+
+.issue-card:has(.issue-groups) { border-color: color-mix(in srgb, var(--rose) 22%, var(--line)); }
+
+.issue-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.issue-empty svg { width: 18px; height: 18px; color: var(--green); flex: 0 0 auto; }
+
+.issue-empty b { display: block; color: var(--ink-soft); font-size: 12.5px; }
+
+.issue-empty span { display: block; margin-top: 1px; }
+
+.issue-groups { display: flex; flex-direction: column; }
+
+.issue-group { padding: 10px 12px; }
+
+.issue-group + .issue-group { border-top: 1px solid var(--line); }
+
+.issue-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.issue-group-head svg { width: 14px; height: 14px; color: var(--rose); }
+
+.issue-group.warn .issue-group-head svg { color: var(--amber); }
+
+.issue-group-head b { color: var(--ink-soft); }
+
+.issue-group-head span { color: var(--faint); font-size: 11px; }
+
+.issue-jump {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 52px 1fr auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.issue-jump:hover { background: var(--card); box-shadow: var(--shadow-sm); }
+
+.issue-jump .mono { font-size: 11px; color: var(--ink); }
+
+.issue-jump-rate { font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); text-align: right; }
+
+.issue-jump-text { line-height: 1.4; }
+
+.issue-jump .faint { font-size: 10px; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  .issue-jump { grid-template-columns: auto auto 1fr; }
+  .issue-jump .faint { display: none; }
+}
+
+/* ---- document export ---------------------------------------------------- */
+
+.doc-export {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--card-soft);
+}
+
+.doc-export-copy { flex: 1 1 300px; min-width: 0; }
+
+.doc-export-copy b { display: block; font-size: 12.5px; color: var(--ink-soft); }
+
+.doc-export-copy span { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+.doc-export .input { height: 32px; }
+
+.doc-export .gstin { width: 172px; }
+
+.doc-export .fp { width: 96px; }
+
+.hsn-demo { font-size: 11px; }
+
+@media (max-width: 900px) {
+  /* In a column flex row, an inline-flex link stretches to fill the line and
+     gains the row's extra height. A link is one line: cap it at that. */
+  .hsn-demo { flex: 0 0 auto; align-self: flex-start; height: 22px; padding: 0 2px; }
+}
+
+/* ---- notes -------------------------------------------------------------- */
+
+.hsn-note {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--faint);
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+/* ---- responsive --------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  .hsn-shell { padding: 12px; }
+  .hsn-summary { gap: 8px; }
+  .hsn-summary .stat-value { font-size: 15px; }
+  .hsn-toolbar { align-items: flex-start; }
+  .hsn-tabs { width: 100%; }
+  .hsn-tab { flex: 1 1 auto; justify-content: center; padding: 7px 8px; font-size: 11.5px; }
+  .hsn-actions { width: 100%; }
+  .hsn-actions .btn { flex: 1 1 auto; justify-content: center; }
+  .filter-box { flex-basis: 100%; max-width: none; flex-grow: 0; }
+  .hsn-turnover { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .hsn-turnover .turnover { width: 100%; }
+  .hsn-turnover .chk { width: 100%; }
+  .grid-status { margin-left: 0; width: 100%; justify-content: flex-start; flex: 0 0 auto; }
+  .doc-export { flex-direction: column; align-items: stretch; }
+  .doc-export .gstin, .doc-export .fp { width: 100%; }
+  .import-actions { width: 100%; }
+  .import-actions .btn { flex: 1 1 auto; justify-content: center; }
+}

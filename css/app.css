@@ -2113,6 +2113,23 @@ td.mono { font-family: var(--mono); font-size: 11.5px; }
 .rm-num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-soft); }
 .rm-num.off { color: var(--amber); font-weight: 650; }
 
+/* Spreadsheet conversions: what a sheet became, on its file card */
+.conversion-note {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--blue-soft);
+  border: 1px solid color-mix(in srgb, var(--blue) 18%, transparent);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.conversion-note svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 2px; color: var(--blue); }
+.conversion-note b { color: var(--ink); }
+
 /* HSN merge bar */
 .hsn-merge-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
 .chip-btn {

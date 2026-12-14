@@ -10,6 +10,43 @@ The version shown in the app's footer corresponds to the top entry below.
 
 Nothing yet.
 
+## [1.9.0] — 2026-12-14
+
+### Added
+
+- **Merge spreadsheets with JSON.** The GSTR-1 Merger reads `.xlsx`, `.xlsm`,
+  `.csv` and `.tsv` alongside JSON. A sheet is read into the GSTR-1 sections its
+  header describes (B2B, B2CL, exports, CDNR / CDNUR, B2CS, HSN, advances,
+  documents issued, nil) and then merged exactly like a JSON file. Headers are
+  matched through a vocabulary ("Taxable Value (₹)", "TXVAL", "UOM" …), amounts
+  and rates are cleaned ("1,00,000", "₹18,000", "18%"), dates are normalised to
+  `DD-MM-YYYY`, and a `Meta` sheet supplies the GSTIN and period. Each file card
+  says which tables it became and what was not read.
+- **One table reader** (`js/gst-xlsx.js`): a dependency-free XLSX reader (ZIP,
+  shared strings, dates, cached formula values, multiple sheets) and a
+  delimiter-aware CSV reader, shared by both tools.
+- **GSTR-9 HSN Summary** (`gstr9-hsn.html`): Table 17 / Table 18 of the annual
+  return, built from JSON, CSV, Excel or a paste out of Excel. Rows are checked
+  against the real HSN/SAC master (22,468 codes) and the 46 UQC codes, the
+  service/goods rule, the turnover digit rule, and the portal's one-line-per-key
+  rule. Rate arithmetic is the merger's own, so the monthly and annual tools
+  agree to the paisa. Rows can be added, edited, duplicated, split, moved,
+  combined, deleted and undone; the result downloads as JSON, as a whole GSTR-9
+  document, as CSV, or as a block copied back into Excel.
+- **HSN / UQC masters** (`js/masters.js`) generated from the GSTN master, with
+  `node tools/make-masters.js --in <file.json>` to refresh them.
+
+### Changed
+
+- The GSTR-1 Merger's drop zone accepts JSON, CSV and Excel, and the header
+  says so.
+
+### Tests
+
+- 151 passing (`merge` 35, `checks` 72, `hsn` 26, `spreadsheet` 18).
+- The merger's `checkHsnRate` is exposed read-only as `__checkHsnRate` so the
+  GSTR-9 tool's arithmetic can be tested against it row for row.
+
 ## [1.8.1] — 2026-12-12
 
 ### Fixed

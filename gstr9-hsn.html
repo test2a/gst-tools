@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GSTR-9 HSN Summary — import, edit and portal-match Table 17 &amp; 18</title>
+  <meta name="description" content="Build the GSTR-9 / GSTR-9C HSN summary from JSON, CSV, Excel or a paste out of Excel. Valid HSN and UQC masters, rate arithmetic, one line per code, and a download in the portal shape — all in your browser.">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Cpath d='M18 30h13l7-8h8M18 38h13l7 8h8' stroke='white' stroke-width='5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/hsn.css">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+  <div class="page-grid" aria-hidden="true"></div>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="GST Tools home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 8h6l4-4h5"/><path d="M4 16h6l4 4h5"/><path d="M15 4l4 4-4 4"/><path d="M15 12l4 4-4 4"/>
+          </svg>
+        </span>
+        <span class="brand-name">GSTR-9 HSN Summary <span class="brand-tag">LOCAL</span></span>
+      </a>
+      <nav class="header-nav" aria-label="Sections">
+        <a href="index.html">GSTR-1 Merger</a>
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container">
+      <div class="hero-badges">
+        <span class="pill brand">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          Valid HSN &amp; UQC masters
+        </span>
+        <span class="pill teal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          100% in your browser
+        </span>
+        <span class="pill">Excel, CSV or paste</span>
+      </div>
+
+      <h1>Table 17 &amp; 18,<br><span class="grad-text">matched before the portal sees them.</span></h1>
+      <p class="hero-sub">
+        Paste the rows out of Excel, drop a file, or start with the JSON — then edit in place.
+        Every row is checked against the HSN/SAC master and the UQC master, re-costed at its own rate,
+        and collapsed to one line per code, exactly as the portal holds it.
+      </p>
+    </section>
+
+    <section class="upload-shell container" id="work">
+      <div class="hsn-shell">
+        <div class="hsn-summary" id="hsnSummary"></div>
+
+        <div class="import-bar" id="importDrop">
+          <div class="import-head">
+            <div>
+              <h2>Import HSN rows</h2>
+              <p>Paste a block copied from Excel (including the header row), or choose a JSON / CSV / Excel file. The heads are read for you.</p>
+            </div>
+            <div class="import-actions">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="import-file">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>
+                Choose file
+              </button>
+              <button class="btn btn-primary btn-sm" type="button" data-action="import-paste">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                Import pasted rows
+              </button>
+            </div>
+          </div>
+          <textarea id="importText" class="import-text" spellcheck="false" rows="5"
+            placeholder="Paste directly from Excel here — the header row is read. Example:&#10;HSN/SAC	Description	UQC	Qty	Rate	Taxable value	IGST	CGST	SGST/UTGST	Cess&#10;84713010	Laptops	NOS	12	18	600000	108000	0	0	0"></textarea>
+          <div class="import-foot">
+            <div class="import-hint">
+              <span id="tableHelp"></span>
+              <span class="import-file-note">JSON accepts bare rows or a GSTR-9 shaped file (<code>hsn_outward</code>, <code>hsn</code> …). Unknown columns are listed, never guessed into a tax head.</span>
+            </div>
+            <div class="import-sheet" id="importSheetWrap" hidden>
+              <label class="field-inline"><span>Sheet</span><select class="input" id="importSheet"></select></label>
+            </div>
+            <div class="import-message hidden" id="importMessage" role="status" aria-live="polite"></div>
+            <input type="file" id="importFile" accept=".json,.csv,.tsv,.xlsx,.xlsm,application/json,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+          </div>
+        </div>
+
+        <div class="hsn-toolbar">
+          <div class="hsn-tabs" role="tablist" aria-label="HSN tables">
+            <button class="hsn-tab" role="tab" data-action="tab" data-table="outward" aria-selected="true">
+              <span>Table 17 · Outward</span><span class="count" id="tab-count-outward">0</span>
+            </button>
+            <button class="hsn-tab" role="tab" data-action="tab" data-table="inward" aria-selected="false">
+              <span>Table 18 · Inward</span><span class="count" id="tab-count-inward">0</span>
+            </button>
+          </div>
+          <div class="hsn-actions">
+            <button class="btn btn-ghost btn-sm" type="button" data-action="add-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Add row</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="combine" title="One line per HSN + UQC + rate, as the portal holds them"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6"/><circle cx="6" cy="3" r="2"/><circle cx="18" cy="21" r="2"/><path d="M18 3v6a3 3 0 0 1-3 3H9a3 3 0 0 0-3 3v6"/><circle cx="18" cy="3" r="2"/><circle cx="6" cy="21" r="2"/></svg> Combine repeats</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="sort" title="Sort by HSN, UQC and rate">Sort</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="undo" id="undoBtn" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg> Undo</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="copy-table">Copy</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="download-csv">CSV</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-action="download-json"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg> Download JSON</button>
+            <button class="row-bin hsn-clear" type="button" data-action="clear-table" title="Clear this table">&#x2715;</button>
+          </div>
+        </div>
+
+        <div class="hsn-filter-row">
+          <div class="filter-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="filterInput" class="input" type="search" placeholder="Filter by code, description or UQC" aria-label="Filter rows">
+          </div>
+          <div class="check-settings hsn-turnover">
+            <label class="chk"><input type="checkbox" id="turnoverKnown"> <span>Turnover known</span></label>
+            <input class="input turnover" id="turnoverValue" type="number" min="0" step="1000" placeholder="Previous year's turnover (₹)">
+            <label class="chk"><input type="checkbox" id="above5Cr"> <span>Above ₹5 Cr</span></label>
+          </div>
+          <button class="link-btn hsn-demo" type="button" data-action="load-demo">Load a demo with problems</button>
+          <a class="link-btn hsn-demo" href="samples/gstr9-hsn-demo.xlsx" download title="The same six rows, as an Excel file you can drop on the import box">or download the sample .xlsx</a>
+          <div class="grid-status" id="gridStatus"></div>
+        </div>
+
+        <div id="hsnGrid"></div>
+
+        <div class="issue-card" id="issueCard"></div>
+
+        <div class="doc-export">
+          <div class="doc-export-copy">
+            <b>Download the GSTR-9 document</b>
+            <span>Both tables, in the offline utility's shape. Enter the GSTIN and financial year for the file name.</span>
+          </div>
+          <label class="field-inline"><span>GSTIN</span><input class="input gstin" id="docGstin" placeholder="15-character GSTIN" maxlength="15" autocomplete="off"></label>
+          <label class="field-inline"><span>FY</span><input class="input fp" id="docFy" placeholder="2025-26" maxlength="7" autocomplete="off"></label>
+          <button class="btn btn-primary btn-sm" type="button" data-action="download-doc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            Download document
+          </button>
+        </div>
+
+        <datalist id="uqcList"></datalist>
+        <datalist id="hsnList"></datalist>
+
+        <p class="hsn-note">
+          The digit rule follows the previous year's aggregate turnover: above ₹5 crore a 6-digit HSN, above ₹1.5 crore a 4-digit one.
+          A service (code starting 99) must use UQC <span class="mono">NA</span>; a good cannot.
+          Tax figures are re-costed from the rate exactly as the portal does — IGST against taxable × rate, CGST and SGST against half of it.
+        </p>
+      </div>
+    </section>
+
+    <section class="section-block container" id="how">
+      <div class="section-heading">
+        <div class="eyebrow">The annual HSN summary, explained</div>
+        <h2>Same masters, same arithmetic.</h2>
+        <p>The monthly tool already checks HSN rates; this one runs the same arithmetic over the year and adds the two lists the portal matches on.</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <div class="step-num">STEP 01</div>
+          <h3>Bring the rows in</h3>
+          <p>Paste the sheet straight out of Excel, or choose JSON, CSV or XLSX. The header row is matched through a vocabulary of the names real exports use, so “Taxable Value (₹)”, “TXVAL” and “Taxable” are one column.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-num">STEP 02</div>
+          <h3>Check every row</h3>
+          <p>Each row is matched against the HSN/SAC master and the 46 UQC codes, with the service/goods rule and the digit requirement. A code the master has never seen is flagged red — not silently accepted.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-num">STEP 03</div>
+          <h3>Hold one line per key</h3>
+          <p>The portal accepts one line per HSN + UQC + rate. A second line on the same key is a save-time error here too, and Combine fixes it in one click, adding quantity and every tax head.</p>
+        </article>
+        <article class="step-card">
+          <div class="step-num">STEP 04</div>
+          <h3>Take it back out</h3>
+          <p>Download the JSON in the portal's Table 17/18 shape, a CSV for the worksheet, or copy a tab-separated block straight back into Excel.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section-block container" id="faq">
+      <div class="section-heading">
+        <div class="eyebrow">Questions</div>
+        <h2>Before you file</h2>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>Where do the HSN and UQC lists come from? <span class="plus">+</span></summary>
+          <p>The UQC list is the portal's 46 accepted codes, including <code>NA</code> for services and <code>OTH</code> for a unit with no code. The HSN/SAC master is the portal's own master (HSN_SAC.xlsx, from Services → Search HSN/SAC → Download HSN in Excel Format), carrying every chapter, heading and tariff item plus the service codes. The page shows how many codes it holds; to refresh it after a GSTN update, run <code>node tools/make-masters.js --in &lt;file.json&gt;</code>.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Does my data leave this computer? <span class="plus">+</span></summary>
+          <p>No. Files are read in the browser and every calculation runs there. There is no server, no analytics call and no upload. The tables are kept in this browser's local storage so a reload does not lose work; clearing site data clears them.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Why does a 4-digit code fail sometimes? <span class="plus">+</span></summary>
+          <p>Above ₹5 crore of turnover the portal wants a 6-digit HSN, and above ₹1.5 crore a 4-digit one. Enter the turnover above and the rule is applied to each row; the code is flagged with the exact length it needs.</p>
+        </details>
+        <details class="faq-item">
+          <summary>What is the “one line per code” rule? <span class="plus">+</span></summary>
+          <p>GSTR-9 holds one HSN line per HSN/SAC + UQC + rate. Two rows for the same code at different rates are two lines and are kept; two rows on the same key are a duplicate and are reported. Combine merges each repeated key, adding quantity and tax, and keeps one description.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Is this a replacement for the portal? <span class="plus">+</span></summary>
+          <p>No. It prepares the table the way the portal expects it and shows what the portal would object to, but the portal remains the final authority. Keep the download and the check results with your filing records.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="privacy-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        Local-only · no data leaves your browser
+      </span>
+      <span class="spacer"></span>
+      <div class="footer-links">
+        <a href="index.html">GSTR-1 Merger</a>
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+        <a href="../CHANGELOG.md">Changelog</a>
+        <span class="footer-version" id="footerVersion"></span>
+      </div>
+      <span>Not affiliated with GSTN or the Government of India.</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/gstr1-schema.js"></script>
+  <script src="js/gstr1-core.js"></script>
+  <script src="js/masters.js"></script>
+  <script src="js/gst-columns.js"></script>
+  <script src="js/gst-xlsx.js"></script>
+  <script src="js/gstr9-hsn.js"></script>
+  <script src="js/gstr9-hsn-app.js"></script>
+</body>
+</html>

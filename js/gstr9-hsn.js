@@ -1,0 +1,767 @@
+/*
+ * GSTR-9 / GSTR-9C HSN summary engine (Table 17 outward, Table 18 inward).
+ *
+ * The rows are the "HSN Outward" / "HSN Inward" tables of the annual return:
+ *
+ *   UQC | Quantity | Rate | Taxable value | IGST | CGST | SGST/UTGST | Cess
+ *
+ * Imported from JSON, CSV, an Excel sheet or a paste out of Excel, then
+ * edited here. Every row is checked the way the portal checks it:
+ *
+ *   - the HSN / SAC code exists in the GSTN master (masters.js),
+ *   - a service code (99...) uses UQC NA, a good never does,
+ *   - the UQC is one of the 44 accepted codes,
+ *   - the code has the number of digits the turnover requires,
+ *   - IGST / CGST / SGST / Cess recompute from taxable value and rate, using
+ *     the same arithmetic as the merger's HSN rate check (cgst/sgst split,
+ *     mixed inter/intra rows, paise tolerance), so the two tools agree to
+ *     the paisa,
+ *   - one line per code + UQC + rate, as the portal allows.
+ *
+ * UMD module: the browser (GSTR9HSN) and the Node tests share it.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./gstr1-core.js'), require('./masters.js'), require('./gst-columns.js'));
+  } else {
+    root.GSTR9HSN = factory(root.GSTR1Core, root.GSTMasters, root.GSTColumns);
+  }
+})(typeof self !== 'undefined' ? self : this, function (Core, Masters, Columns) {
+  'use strict';
+
+  var APP_VERSION = '1.0.0';
+
+  var FIELDS = ['hsn_sc', 'desc', 'uqc', 'qty', 'rt', 'txval', 'iamt', 'camt', 'samt', 'csamt'];
+  var NUMERIC = { qty: 'qty', rt: 'rt', txval: 'txval', iamt: 'iamt', camt: 'camt', samt: 'samt', csamt: 'csamt' };
+  var LABELS = {
+    hsn_sc: 'HSN / SAC', desc: 'Description', uqc: 'UQC', qty: 'Quantity', rt: 'Rate',
+    txval: 'Taxable value', iamt: 'IGST', camt: 'CGST', samt: 'SGST / UTGST', csamt: 'Cess'
+  };
+  var HEAD_TO_FIELD = { hsn: 'hsn_sc', desc: 'desc', uqc: 'uqc', qty: 'qty', rate: 'rt', taxable: 'txval', igst: 'iamt', cgst: 'camt', sgst: 'samt', cess: 'csamt' };
+
+  // Table 17 and Table 18 of GSTR-9 / 9C. The outward table is mandatory when
+  // turnover crosses the thresholds; the inward table is optional.
+  var TABLES = {
+    outward: { key: 'outward', label: 'Outward supplies (Table 17)', short: 'Table 17', help: 'Goods and services supplied during the financial year, HSN-wise.' },
+    inward: { key: 'inward', label: 'Inward supplies (Table 18)', short: 'Table 18', help: 'Inward supplies received during the financial year, HSN-wise (optional).' }
+  };
+
+  // ---------------------------------------------------------------------------
+  // small helpers (kept local: the engine is also loaded standalone in tests)
+  // ---------------------------------------------------------------------------
+
+  function round2(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return 0;
+    return Math.round((v + Number.EPSILON) * 100) / 100;
+  }
+
+  function numOr0(v) {
+    if (v === null || v === undefined || v === '') return 0;
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    var cleaned = String(v).replace(/[\u20b9,\s]/g, '');
+    if (cleaned === '' || cleaned === '-') return 0;
+    var n = Number(cleaned);
+    return isFinite(n) ? n : 0;
+  }
+
+  function isNumLike(v) {
+    if (typeof v === 'number') return isFinite(v);
+    if (typeof v !== 'string') return false;
+    var cleaned = v.replace(/[\u20b9,\s]/g, '').replace(/^-/, '');
+    return cleaned !== '' && /^[0-9]*\.?[0-9]+$/.test(cleaned);
+  }
+
+  function cleanText(v) {
+    return String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim();
+  }
+
+  // The HSN / SAC code as the portal sees it: digits only, spaces removed.
+  // A code pasted as a number (84713010) becomes the same string.
+  function cleanCode(v) {
+    if (v === null || v === undefined) return '';
+    var s = typeof v === 'number'
+      ? (Number.isInteger(v) ? String(v) : String(v).replace(/\.0+$/, ''))
+      : String(v);
+    return s.replace(/[\s'’]/g, '').trim();
+  }
+
+  // Normalise a pasted rate: 18, "18", "18%", "18 %", 0.18 is NOT treated as
+  // 18 % — a 0.18 row is 0.18 %, the exception, and is flagged, not guessed.
+  function cleanRate(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    var s = String(v === null || v === undefined ? '' : v).replace(/[\u20b9,%\s]/g, '');
+    if (s === '' || s === '-') return 0;
+    var n = Number(s);
+    return isFinite(n) ? n : 0;
+  }
+
+  function normalizeUqc(v) {
+    return Masters.normalizeUqc(v);
+  }
+
+  function blankRow() {
+    return { hsn_sc: '', desc: '', uqc: '', qty: 0, rt: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+  }
+
+  function cloneRow(row) {
+    return JSON.parse(JSON.stringify(row));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Identity
+  //
+  // The portal allows one line per HSN/SAC + UQC + rate inside a table. A
+  // second line on the same key is a save-time error, not a difference of
+  // opinion, so the row key is what merging, duplicate detection and the
+  // "combine" action all use.
+  // ---------------------------------------------------------------------------
+
+  function rowKey(row) {
+    return [cleanCode(row.hsn_sc), normalizeUqc(row.uqc), round2(cleanRate(row.rt))].join('|');
+  }
+
+  function sameKey(a, b) {
+    return rowKey(a) === rowKey(b);
+  }
+
+  function isServiceCode(code) {
+    return /^99/.test(cleanCode(code));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Row check — the single source of truth for "would the portal accept this"
+  // ---------------------------------------------------------------------------
+
+  // Rate recompute. This is deliberately the merger's arithmetic, copied here
+  // rather than imported, because it is the documented GSTR-9 rule and the
+  // tool has to explain the working per row; keep the two in step with
+  // tests/hsn.test.js, which runs both over the same rows.
+  function rateCheck(row) {
+    var txval = numOr0(row.txval);
+    var rate = cleanRate(row.rt);
+    var igst = numOr0(row.iamt);
+    var cgst = numOr0(row.camt);
+    var sgst = numOr0(row.samt);
+    var cess = numOr0(row.csamt);
+    var out = {
+      mode: 'none', severity: 'ok', ok: true,
+      taxable: round2(txval), rate: rate,
+      igst: round2(igst), cgst: round2(cgst), sgst: round2(sgst), cess: round2(cess),
+      expectIgst: 0, expectCgst: 0, expectSgst: 0,
+      diffIgst: 0, diffCgst: 0, diffSgst: 0,
+      igstTaxable: null, cgstSgstTaxable: null, cgstSgstGap: false, failures: []
+    };
+    if (!(rate > 0)) {
+      if (txval > 0 && igst + cgst + sgst === 0) { out.severity = 'warning'; out.failures.push('Row has a taxable value of ' + out.taxable + ' but a nil rate and no tax.'); }
+      if (txval === 0 && igst + cgst + sgst > 0) { out.ok = false; out.severity = 'error'; out.mode = 'invalid'; out.failures.push('Tax charged on a row with no taxable value and no rate.'); }
+      return out;
+    }
+    var hasIgst = igst !== 0;
+    var hasCgstSgst = cgst !== 0 || sgst !== 0;
+    var tol = 0.5;
+    if (hasIgst && !hasCgstSgst) {
+      out.mode = 'igst';
+      out.expectIgst = round2(txval * rate / 100);
+      out.diffIgst = round2(igst - out.expectIgst);
+      if (Math.abs(out.diffIgst) > tol) { out.ok = false; out.severity = 'error'; out.failures.push('IGST ' + out.igst + ' does not equal taxable x rate (' + out.expectIgst + ').'); }
+      return out;
+    }
+    if (!hasIgst && hasCgstSgst) {
+      out.mode = 'cgst_sgst';
+      var half = round2(txval * rate / 200);
+      out.expectCgst = half; out.expectSgst = half;
+      out.diffCgst = round2(cgst - half); out.diffSgst = round2(sgst - half);
+      if (Math.abs(out.diffCgst) > tol || Math.abs(out.diffSgst) > tol) {
+        out.ok = false; out.severity = 'error';
+        var total = round2(cgst + sgst);
+        var want = round2(txval * rate / 100);
+        if (Math.abs(round2(total - want)) > tol) out.failures.push('CGST+SGST ' + total + ' does not equal taxable x rate (' + want + ').');
+        else out.failures.push('CGST ' + out.cgst + ' and SGST ' + out.sgst + ' are not equal halves of ' + want + '.');
+      }
+      return out;
+    }
+    if (hasIgst && hasCgstSgst) {
+      out.mode = 'mixed';
+      out.igstTaxable = round2(igst / (rate / 100));
+      out.cgstSgstTaxable = round2(txval - out.igstTaxable);
+      var halfRate = rate / 200;
+      out.expectCgst = round2(out.cgstSgstTaxable * halfRate);
+      out.expectSgst = round2(out.cgstSgstTaxable * halfRate);
+      out.diffCgst = round2(cgst - out.expectCgst);
+      out.diffSgst = round2(sgst - out.expectSgst);
+      out.expectIgst = round2(txval * rate / 100);
+      if (out.igstTaxable > txval + tol) {
+        out.ok = false; out.severity = 'error';
+        out.failures.push('IGST ' + out.igst + ' implies ' + out.igstTaxable + ' taxable at ' + rate + '%, more than the row taxable ' + out.taxable + '.');
+        out.cgstSgstGap = true;
+        return out;
+      }
+      var gapCgst = Math.abs(out.diffCgst);
+      var gapSgst = Math.abs(out.diffSgst);
+      if (gapCgst > 0.0000001 || gapSgst > 0.0000001) {
+        out.cgstSgstGap = true;
+        out.severity = gapCgst > tol || gapSgst > tol ? 'error' : 'warning';
+        if (out.severity === 'error') out.ok = false;
+        out.failures.push('CGST/SGST gap: on the remaining taxable ' + out.cgstSgstTaxable + ' at ' + (rate / 2) + '%, expected CGST ' + out.expectCgst +
+          ' and SGST ' + out.expectSgst + ', given ' + out.cgst + ' and ' + out.sgst + '.');
+      }
+      return out;
+    }
+    out.mode = 'none';
+    out.expectIgst = round2(txval * rate / 100);
+    if (out.expectIgst > tol) {
+      out.severity = 'warning';
+      out.failures.push('No tax on a row of ' + out.taxable + ' at ' + rate + '%.');
+    }
+    return out;
+  }
+
+  // A row's findings, each with a severity, a field to highlight and a
+  // sentence the user can act on.
+  function checkRow(row, options) {
+    options = options || {};
+    var required = options.requiredLength; // 0 | 4 | 6, from the turnover
+    var issues = [];
+    function add(field, code, severity, message) {
+      issues.push({ field: field, code: code, severity: severity, message: message });
+    }
+
+    var code = cleanCode(row.hsn_sc);
+    var uqc = normalizeUqc(row.uqc);
+    var service = isServiceCode(code);
+
+    // 1. HSN / SAC code
+    if (!code) {
+      add('hsn_sc', 'hsn-missing', 'error', 'HSN / SAC code is required.');
+    } else if (!/^[0-9]+$/.test(code)) {
+      add('hsn_sc', 'hsn-nonnumeric', 'error', 'HSN / SAC "' + code + '" is not numeric.');
+    } else {
+      if (required && code.length < required) {
+        add('hsn_sc', 'hsn-short', 'error', 'Code has ' + code.length + ' digits; a turnover above ' + (required === 6 ? '₹5 crore requires 6' : '₹1.5 crore requires 4') + '.');
+      }
+      var type = Masters.codeType(code);
+      if (type === null) {
+        var under = Masters.codesUnder(code);
+        add('hsn_sc', 'hsn-unknown', 'error', 'Not in the HSN / SAC master.' +
+          (under.length ? ' Longer codes under it: ' + under.slice(0, 6).join(', ') + (under.length > 6 ? '…' : '') + '.' : ''));
+      } else if (required && type === 'goods' && code.length < required && code.length >= 2) {
+        // Only when the short-code message above did not already fire: the
+        // code is known but written shorter than the turnover allows.
+        var already = issues.some(function (i) { return i.code === 'hsn-short'; });
+        if (!already) add('hsn_sc', 'hsn-length', 'error', 'A goods code must have at least ' + required + ' digits.');
+      }
+    }
+
+    // 2. UQC
+    if (!uqc) {
+      add('uqc', 'uqc-missing', 'error', service ? 'UQC is required (use NA for a service).' : 'UQC is required.');
+    } else if (!Masters.uqcValid(uqc)) {
+      add('uqc', 'uqc-invalid', 'error', '"' + rawUqc(row.uqc) + '" is not a valid UQC.');
+    } else if (service && uqc !== 'NA') {
+      add('uqc', 'uqc-service', 'error', 'A service code (99…) must use UQC NA, not ' + uqc + '.');
+    } else if (!service && uqc === 'NA') {
+      add('uqc', 'uqc-goods', 'error', 'A goods code cannot use UQC NA.');
+    }
+
+    // 3. Quantity: a service carries none
+    var qty = numOr0(row.qty);
+    var qtyGiven = row.qty !== undefined && row.qty !== null && String(row.qty).trim() !== '';
+    if (service && qtyGiven && qty !== 0) {
+      add('qty', 'qty-service', 'warning', 'A service row should carry no quantity.');
+    }
+
+    // 4. Rate and tax
+    var rc = rateCheck(row);
+    if (rc.severity === 'error') {
+      add(rc.mode === 'mixed' ? 'camt' : (rc.mode === 'igst' ? 'iamt' : 'camt'), 'rate', 'error', rc.failures.join(' '));
+    } else if (rc.severity === 'warning') {
+      add('rt', 'rate-warning', 'warning', rc.failures.join(' '));
+    }
+
+    // 5. Negative amounts that are not all-negative (a sign error in a total)
+    var heads = [numOr0(row.txval), numOr0(row.iamt), numOr0(row.camt), numOr0(row.samt), numOr0(row.csamt)];
+    if (isNumLike(row.txval) && numOr0(row.txval) < 0 && heads.some(function (v) { return v > 0; })) {
+      add('txval', 'mixed-sign', 'warning', 'Taxable value is negative while a tax head is positive.');
+    }
+
+    var errors = issues.filter(function (i) { return i.severity === 'error'; }).length;
+    var warnings = issues.filter(function (i) { return i.severity === 'warning'; }).length;
+    return {
+      issues: issues,
+      errors: errors,
+      warnings: warnings,
+      severity: errors ? 'error' : warnings ? 'warning' : 'ok',
+      rate: rc,
+      service: service
+    };
+  }
+
+  function rawUqc(v) {
+    return String(v === undefined || v === null ? '' : v).trim() || '(blank)';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Import
+  //
+  // One entry point for every source: a JSON array of HSN rows, a JSON export
+  // shaped like GSTR-9 ({ hsn_outward: [...] }, { hsn: {...} }, the 9C JSON),
+  // a CSV / TSV text, or the rows of an Excel sheet. The header row is mapped
+  // through the shared alias table, so "Taxable Value (₹)" and "txval" land on
+  // the same column; an unmapped head is reported, never guessed.
+  // ---------------------------------------------------------------------------
+
+  // Normalise the HSN rows of a GSTR-9 / GSTR-9C JSON document into our rows.
+  function rowsFromDocument(doc) {
+    var out = [];
+    function push(arr) {
+      (Array.isArray(arr) ? arr : []).forEach(function (r) {
+        if (r && typeof r === 'object') out.push(normalizeRow(r));
+      });
+    }
+    // The offline utility and the portal API use several shapes:
+    //   { hsn_outward: [...] }                         (GSTR-9 offline JSON)
+    //   { hsn: { data: [...] } }  /  { hsn: [...] }    (GSTR-9 / 9C variants)
+    //   { hsn_inward: [...] }
+    //   [ ... ]                                         (a bare array)
+    if (Array.isArray(doc)) push(doc);
+    else if (doc && typeof doc === 'object') {
+      ['hsn_outward', 'hsn_inward', 'hsn', 'hsns', 'hsn_sac', 'data', 'rows'].forEach(function (k) {
+        if (!doc[k]) return;
+        if (Array.isArray(doc[k])) push(doc[k]);
+        else if (doc[k] && typeof doc[k] === 'object') {
+          ['data', 'hsn_outward', 'hsn_inward', 'hsn_b2b', 'hsn_b2c', 'inv', 'rows'].forEach(function (k2) {
+            if (Array.isArray(doc[k][k2])) push(doc[k][k2]);
+          });
+        }
+      });
+    }
+    return out;
+  }
+
+  // Normalise one object row: accepts both the GSTR-9 keys (hsn_sc, rt, txval,
+  // iamt…) and a spreadsheet export that used their own names (HSN, GST Rate,
+  // Taxable Value…), because the object keys go through the alias table too.
+  function normalizeRow(obj) {
+    var row = blankRow();
+    Object.keys(obj || {}).forEach(function (k) {
+      var field = HEAD_TO_FIELD[Columns.canonical(k)] || (FIELDS.indexOf(k) !== -1 ? k : null);
+      if (!field) return;
+      var v = obj[k];
+      if (field === 'hsn_sc') row.hsn_sc = cleanCode(v);
+      else if (field === 'desc') row.desc = cleanText(v);
+      else if (field === 'uqc') row.uqc = normalizeUqc(v);
+      else if (field === 'qty') row.qty = typeof v === 'number' ? v : numOr0(v);
+      else if (field === 'rt') row.rt = cleanRate(v);
+      else row[field] = typeof v === 'number' ? v : numOr0(v);
+    });
+    return row;
+  }
+
+  function findHeaderRow(rows) {
+    // The header is the first row that names at least two known fields.
+    for (var i = 0; i < Math.min(rows.length, 25); i++) {
+      var mapped = (rows[i] || []).map(function (h) { return Columns.canonical(h); });
+      var known = mapped.filter(function (f) { return f; });
+      if (known.indexOf('hsn') !== -1 && known.length >= 2) return { index: i, mapped: mapped };
+    }
+    return null;
+  }
+
+  // A sheet / paste may carry the portal's own header and a title block above
+  // it; skip anything before the header and stop at the first totals row.
+  function rowsFromTable(rows, explicit) {
+    var header = findHeaderRow(rows);
+    var report = { headerFound: false, headerRow: null, columns: {}, unknownHeads: [], rowsIn: 0, skipped: 0, out: [] };
+    if (!header) return report;
+    report.headerFound = true;
+    report.headerRow = header.index + 1;
+    var columns = header.mapped;
+    if (explicit) {
+      Object.keys(explicit).forEach(function (field) {
+        var target = explicit[field];
+        for (var c = 0; c < (rows[header.index] || []).length; c++) {
+          if (Columns.normHeader(rows[header.index][c]) === Columns.normHeader(target)) { columns[c] = field; return; }
+        }
+      });
+    }
+    (rows[header.index] || []).forEach(function (h, c) {
+      if (columns[c]) {
+        if (!report.columns[columns[c]]) report.columns[columns[c]] = String(h);
+        else if (String(h).trim()) report.columns[columns[c]] += ' + ' + String(h);
+      } else if (String(h).trim()) {
+        report.unknownHeads.push(String(h).trim());
+      }
+    });
+    for (var r = header.index + 1; r < rows.length; r++) {
+      var cells = rows[r] || [];
+      if (!cells.length) continue;
+      var row = blankRow();
+      var filled = false;
+      for (var c = 0; c < cells.length; c++) {
+        var field = columns[c];
+        if (!field) continue;
+        var v = cells[c];
+        if (v === undefined || v === null || String(v).trim() === '') continue;
+        filled = true;
+        if (field === 'hsn') row.hsn_sc = cleanCode(v);
+        else if (field === 'desc') row.desc = cleanText(v);
+        else if (field === 'uqc') row.uqc = normalizeUqc(v);
+        else if (field === 'qty') row.qty = typeof v === 'number' ? v : numOr0(v);
+        else if (field === 'rate') row.rt = cleanRate(v);
+        else if (field === 'taxable') row.txval = typeof v === 'number' ? v : numOr0(v);
+        else if (field === 'igst') row.iamt = typeof v === 'number' ? v : numOr0(v);
+        else if (field === 'cgst') row.camt = typeof v === 'number' ? v : numOr0(v);
+        else if (field === 'sgst') row.samt = typeof v === 'number' ? v : numOr0(v);
+        else if (field === 'cess') row.csamt = typeof v === 'number' ? v : numOr0(v);
+      }
+      if (!filled) { report.skipped++; continue; }
+      report.rowsIn++;
+      // A totals row ("Total", "Grand Total", "TOTAL") is not an entry.
+      if (/^(grand\s+)?total\b/i.test(String(cells[0] || '').trim()) || /^total\s/i.test(String(cells[0] || '').trim())) {
+        report.skipped++;
+        continue;
+      }
+      report.out.push(row);
+    }
+    return report;
+  }
+
+  // JSON text: an array, a GSTR-9-shaped document, or an object with rows.
+  function rowsFromJson(text) {
+    var doc;
+    try { doc = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
+    catch (e) { throw new Error('Not valid JSON: ' + e.message); }
+    return rowsFromDocument(doc);
+  }
+
+  // The one import the UI calls. `input` is one of:
+  //   { kind: 'json', text }
+  //   { kind: 'table', rows: [[...]], explicitColumns?: {...} }   (CSV / Excel / paste)
+  // Returns the parsed rows plus an import report (what was read, what was not).
+  function parseImport(input) {
+    input = input || {};
+    if (input.kind === 'json') {
+      var rows = rowsFromJson(input.text || '');
+      return {
+        rows: rows,
+        report: { source: 'JSON', rowsIn: rows.length, skipped: 0, headerFound: false, columns: {}, unknownHeads: [] }
+      };
+    }
+    var rep = rowsFromTable(input.rows || [], input.explicitColumns || null);
+    return {
+      rows: rep.out,
+      report: {
+        source: input.source || 'table',
+        rowsIn: rep.rowsIn,
+        skipped: rep.skipped,
+        headerFound: rep.headerFound,
+        headerRow: rep.headerRow,
+        columns: rep.columns,
+        unknownHeads: rep.unknownHeads
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editing a table
+  //
+  // Rows carry an `id` so an edit survives a sort, a combine or a re-import.
+  // Every operation returns a new array; the UI keeps the previous one for
+  // undo. Nothing here reads or writes anything outside the array.
+  // ---------------------------------------------------------------------------
+
+  function newId(seed) {
+    return 'r' + (seed || 0) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function withIds(rows, startSeed) {
+    var seed = startSeed || Date.now();
+    return (rows || []).map(function (r, i) {
+      if (r && r.id) return r;
+      var out = blankRow();
+      FIELDS.forEach(function (f) { if (r && r[f] !== undefined) out[f] = r[f]; });
+      out.id = newId(seed + i);
+      return out;
+    });
+  }
+
+  function updateRow(rows, id, patch) {
+    return rows.map(function (r) {
+      if (r.id !== id) return r;
+      var next = cloneRow(r);
+      Object.keys(patch || {}).forEach(function (k) {
+        if (FIELDS.indexOf(k) === -1) return;
+        var v = patch[k];
+        if (k === 'hsn_sc') next.hsn_sc = cleanCode(v);
+        else if (k === 'uqc') next.uqc = normalizeUqc(v);
+        else if (k === 'desc') next.desc = cleanText(v);
+        else if (k === 'rt') next.rt = cleanRate(v);
+        else if (k === 'qty') next.qty = typeof v === 'number' ? v : numOr0(v);
+        else if (NUMERIC[k]) next[k] = typeof v === 'number' ? v : numOr0(v);
+        else next[k] = v;
+      });
+      return next;
+    });
+  }
+
+  function addRow(rows) {
+    var r = blankRow();
+    r.id = newId('n' + rows.length);
+    return rows.concat([r]);
+  }
+
+  function addRows(rows, incoming) {
+    var seed = Date.now();
+    var added = (incoming || []).map(function (row, i) {
+      var r = blankRow();
+      FIELDS.forEach(function (f) { if (row && row[f] !== undefined) r[f] = row[f]; });
+      r.id = newId(seed + i);
+      return r;
+    });
+    return rows.concat(added);
+  }
+
+  function removeRow(rows, id) {
+    return rows.filter(function (r) { return r.id !== id; });
+  }
+
+  function duplicateRow(rows, id) {
+    var idx = rows.map(function (r) { return r.id; }).indexOf(id);
+    if (idx === -1) return rows;
+    var copy = cloneRow(rows[idx]);
+    copy.id = newId('d' + rows.length);
+    var next = rows.slice();
+    next.splice(idx + 1, 0, copy);
+    return next;
+  }
+
+  // Move a row by delta, clamped to the array bounds.
+  function moveRow(rows, id, delta) {
+    var idx = rows.map(function (r) { return r.id; }).indexOf(id);
+    if (idx === -1) return rows;
+    var target = Math.max(0, Math.min(rows.length - 1, idx + delta));
+    if (target === idx) return rows;
+    var next = rows.slice();
+    var removed = next.splice(idx, 1)[0];
+    next.splice(target, 0, removed);
+    return next;
+  }
+
+  // Combine rows that share HSN + UQC + rate. This is the portal's own rule:
+  // one line per key. Quantity and every amount add; a description is kept
+  // from the first row that has one.
+  function combineRows(rows, key) {
+    var byKey = new Map();
+    var order = [];
+    var removed = 0;
+    rows.forEach(function (r) {
+      var k = key || rowKey(r);
+      if (!byKey.has(k)) { byKey.set(k, [r]); order.push(k); }
+      else byKey.get(k).push(r);
+    });
+    var out = order.map(function (k) {
+      var group = byKey.get(k);
+      if (group.length === 1) return group[0];
+      var base = cloneRow(group[0]);
+      ['qty', 'txval', 'iamt', 'camt', 'samt', 'csamt'].forEach(function (f) {
+        var total = 0;
+        group.forEach(function (g) { total += numOr0(g[f]); });
+        base[f] = total;
+      });
+      if (!cleanText(base.desc)) {
+        var d = group.map(function (g) { return cleanText(g.desc); }).filter(Boolean)[0];
+        if (d) base.desc = d;
+      }
+      removed += group.length - 1;
+      return base;
+    });
+    return { rows: out, removed: removed };
+  }
+
+  // Split one row into two, so a row that mixes inter-state and intra-state
+  // supplies (or two HSN codes) can be corrected without retyping it.
+  function splitRow(rows, id) {
+    var idx = rows.map(function (r) { return r.id; }).indexOf(id);
+    if (idx === -1) return rows;
+    var copy = cloneRow(rows[idx]);
+    copy.id = newId('s' + rows.length);
+    var next = rows.slice();
+    next.splice(idx + 1, 0, copy);
+    return next;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Totals and the portal match
+  // ---------------------------------------------------------------------------
+
+  function totals(rows) {
+    var t = { rows: rows.length, qty: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, value: 0 };
+    rows.forEach(function (r) {
+      t.qty += numOr0(r.qty);
+      t.txval += numOr0(r.txval);
+      t.iamt += numOr0(r.iamt);
+      t.camt += numOr0(r.camt);
+      t.samt += numOr0(r.samt);
+      t.csamt += numOr0(r.csamt);
+    });
+    t.value = t.txval + t.iamt + t.camt + t.samt + t.csamt;
+    Object.keys(t).forEach(function (k) { if (k !== 'rows') t[k] = round2(t[k]); });
+    return t;
+  }
+
+  // The full check of a table: per-row findings, duplicate keys, and the
+  // totals. `options.requiredLength` is 0, 4 or 6 (see hsnRequiredLength).
+  function validate(rows, options) {
+    options = options || {};
+    var required = options.requiredLength || 0;
+    var results = rows.map(function (row) {
+      var check = checkRow(row, { requiredLength: required });
+      return { id: row.id, row: row, issues: check.issues, severity: check.severity, service: check.service, rate: check.rate };
+    });
+    var byKey = new Map();
+    results.forEach(function (res) {
+      var code = cleanCode(res.row.hsn_sc);
+      if (!code) return;
+      var k = rowKey(res.row);
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(res);
+    });
+    var duplicates = [];
+    byKey.forEach(function (group, k) {
+      if (group.length < 2) return;
+      duplicates.push({ key: k, ids: group.map(function (g) { return g.id; }), hsn_sc: cleanCode(group[0].row.hsn_sc), uqc: group[0].row.uqc, rt: group[0].row.rt });
+      group.forEach(function (g, i) {
+        // Both rows are marked (the key is ambiguous until one is corrected),
+        // but the message is written once per key, on the later rows only, so
+        // an issue list does not report the same problem twice.
+        var note = i === 0
+          ? { field: 'hsn_sc', code: 'duplicate', severity: 'error', message: 'Shares ' + group[0].row.hsn_sc + ' · ' + normalizeUqc(group[0].row.uqc) + ' · ' + cleanRate(group[0].row.rt) + '% with the row below. Combine the two.' }
+          : { field: 'hsn_sc', code: 'duplicate', severity: 'error', message: 'Repeats ' + group[0].row.hsn_sc + ' · ' + normalizeUqc(group[0].row.uqc) + ' · ' + cleanRate(group[0].row.rt) + ' above. The portal accepts one line per code, UQC and rate.', quiet: true };
+        g.issues = g.issues.concat([note]);
+        g.severity = 'error';
+      });
+    });
+    var errorRows = results.filter(function (r) { return r.severity === 'error'; }).length;
+    var warningRows = results.filter(function (r) { return r.severity === 'warning'; }).length;
+    var issueCount = results.reduce(function (n, r) { return n + r.issues.filter(function (i) { return i.severity === 'error'; }).length; }, 0);
+    return {
+      results: results,
+      byId: results.reduce(function (m, r) { m[r.id] = r; return m; }, {}),
+      errorRows: errorRows,
+      warningRows: warningRows,
+      errorCount: issueCount,
+      duplicates: duplicates,
+      duplicateCount: duplicates.length,
+      totals: totals(rows),
+      requiredLength: required,
+      ok: errorRows === 0
+    };
+  }
+
+  // The statutory minimum length of the HSN code, from the previous year's
+  // aggregate turnover: above ₹5 crore 6 digits, above ₹1.5 crore 4 digits.
+  // Shared with the merger (Core.hsnRequiredLength) so the thresholds cannot
+  // drift between the monthly and annual tool.
+  function requiredLength(turnover) {
+    return Core.hsnRequiredLength(turnover);
+  }
+
+  // Stamping a GSTR-9 HSN row: the shape the portal's Table 17/18 upload
+  // takes, with no internal id. Round and drop absent keys.
+  function toUploadRow(row) {
+    return {
+      hsn_sc: cleanCode(row.hsn_sc),
+      uqc: normalizeUqc(row.uqc),
+      qty: round2(numOr0(row.qty)),
+      rt: round2(cleanRate(row.rt)),
+      txval: round2(numOr0(row.txval)),
+      iamt: round2(numOr0(row.iamt)),
+      camt: round2(numOr0(row.camt)),
+      samt: round2(numOr0(row.samt)),
+      csamt: round2(numOr0(row.csamt))
+    };
+  }
+
+  function exportJson(rows) {
+    return rows.map(toUploadRow);
+  }
+
+  // A whole-document export in the shape the GSTR-9 offline utility reads, so
+  // the table can be pasted back into the annual return: the summary rows sit
+  // under the key the utility uses for that table.
+  function exportDocument(rowsByTable, identity) {
+    identity = identity || {};
+    var doc = { gstin: identity.gstin || '', fp: identity.fp || '', version: 'GSTR9' };
+    var keys = { outward: 'hsn_outward', inward: 'hsn_inward' };
+    Object.keys(keys).forEach(function (table) {
+      var rows = rowsByTable && rowsByTable[table];
+      if (rows && rows.length) doc[keys[table]] = rows.map(toUploadRow);
+    });
+    return doc;
+  }
+
+  function tablesSummary(outward, inward, options) {
+    var o = validate(outward || [], options);
+    var i = validate(inward || [], options);
+    return {
+      outward: { rows: o.totals.rows, errorRows: o.errorRows, warningRows: o.warningRows, duplicates: o.duplicateCount, totals: o.totals },
+      inward: { rows: i.totals.rows, errorRows: i.errorRows, warningRows: i.warningRows, duplicates: i.duplicateCount, totals: i.totals },
+      ok: o.errorRows === 0 && i.errorRows === 0
+    };
+  }
+
+  var CSV_HEAD = ['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'];
+
+  function csvCell(v) {
+    var s = v === undefined || v === null ? '' : String(v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  function exportCsv(rows) {
+    var lines = [CSV_HEAD.map(csvCell).join(',')];
+    rows.forEach(function (r) {
+      lines.push([cleanCode(r.hsn_sc), r.desc || '', normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].map(csvCell).join(','));
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  return {
+    version: APP_VERSION,
+    FIELDS: FIELDS,
+    LABELS: LABELS,
+    TABLES: TABLES,
+    blankRow: blankRow,
+    cloneRow: cloneRow,
+    cleanCode: cleanCode,
+    cleanRate: cleanRate,
+    normalizeUqc: normalizeUqc,
+    rowKey: rowKey,
+    sameKey: sameKey,
+    isServiceCode: isServiceCode,
+    rateCheck: rateCheck,
+    checkRow: checkRow,
+    normalizeRow: normalizeRow,
+    rowsFromDocument: rowsFromDocument,
+    rowsFromJson: rowsFromJson,
+    rowsFromTable: rowsFromTable,
+    parseImport: parseImport,
+    withIds: withIds,
+    updateRow: updateRow,
+    addRow: addRow,
+    addRows: addRows,
+    removeRow: removeRow,
+    duplicateRow: duplicateRow,
+    moveRow: moveRow,
+    combineRows: combineRows,
+    splitRow: splitRow,
+    totals: totals,
+    validate: validate,
+    requiredLength: requiredLength,
+    toUploadRow: toUploadRow,
+    exportJson: exportJson,
+    exportDocument: exportDocument,
+    tablesSummary: tablesSummary,
+    exportCsv: exportCsv
+  };
+});

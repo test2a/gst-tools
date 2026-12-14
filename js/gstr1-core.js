@@ -23,7 +23,7 @@
   var ROOT_ORDER = SchemaPkg.ROOT_ORDER;
   var PORTAL_META_KEYS = SchemaPkg.PORTAL_META_KEYS;
   var C = SchemaPkg.CONSTANTS;
-  var APP_VERSION = '1.8.1';
+  var APP_VERSION = '1.9.0';
 
   var SRC = typeof Symbol !== 'undefined' ? Symbol('gstr1src') : '__gstr1src';
   var SRC_SEEN = typeof Symbol !== 'undefined' ? Symbol('gstr1seen') : '__gstr1seen';
@@ -4540,6 +4540,10 @@
     hsnRequiredLength: hsnRequiredLength,
     applyEdits: applyEdits,
     sectionCells: sectionCells,
+    // Exposed read-only so the GSTR-9 HSN tool's rate arithmetic can be tested
+    // against this one row for row (tests/hsn.test.js). The annual and monthly
+    // tools must not disagree by a paisa on the same row.
+    __checkHsnRate: checkHsnRate,
     version: APP_VERSION
   };
 });

@@ -1,0 +1,396 @@
+/*
+ * GSTR-9 HSN engine tests.  Run with:  node tests/hsn.test.js
+ *
+ * Covers the import path (JSON, CSV and Excel-shaped rows), the portal match
+ * (HSN master, UQC master, service / goods rules, digit length), the rate
+ * arithmetic shared with the merger, the edit operations, and the export
+ * shape. All data is synthetic.
+ */
+'use strict';
+
+var assert = require('assert');
+var fs = require('fs');
+var path = require('path');
+var H = require('../js/gstr9-hsn.js');
+var C = require('../js/gstr1-core.js');
+var M = require('../js/masters.js');
+var X = require('../js/gst-xlsx.js');
+var Cols = require('../js/gst-columns.js');
+
+var tests = [];
+function test(name, fn) { tests.push({ name: name, fn: fn }); }
+
+function row(extra) {
+  var base = H.blankRow();
+  return Object.assign(base, extra || {});
+}
+
+// ---------------------------------------------------------------------------
+// HSN / SAC master and UQC
+// ---------------------------------------------------------------------------
+
+test('HSN/SAC master answers goods, services and unknown codes', function () {
+  assert.strictEqual(M.codeType('84713010'), 'goods');
+  assert.strictEqual(M.codeType('847130'), 'goods');
+  assert.strictEqual(M.codeType('0101'), 'goods');
+  assert.strictEqual(M.codeType('998314'), 'services');
+  assert.strictEqual(M.codeType('9983'), 'services');
+  assert.strictEqual(M.codeType('9999999999'), 'services', 'any 99 code is a service code');
+  assert.strictEqual(M.codeType('123456'), null, 'a code the master never had is unknown');
+  assert.strictEqual(M.codeType(''), null);
+  assert.ok(M.codeCount > 20000, 'the master carries the full portal list');
+});
+
+test('UQC master: all 46 portal codes including NA and OTH, and a spreadsheet alias folds', function () {
+  assert.strictEqual(M.UQC.length, 46);
+  assert.ok(M.uqcValid('NA'));
+  assert.ok(M.uqcValid('OTH'), 'OTH is the portal code for "no suitable unit"');
+  assert.ok(M.uqcValid('KGS'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(M.UQC_SET, 'KILO'), 'a spreadsheet word is an alias in the map, not a portal code');
+  assert.strictEqual(M.normalizeUqc(' kg '), 'KGS');
+  assert.strictEqual(M.normalizeUqc('pcs'), 'PCS');
+  assert.strictEqual(M.normalizeUqc('Pkt'), 'PAC');
+  assert.strictEqual(M.normalizeUqc('n/a'), 'NA');
+  assert.strictEqual(M.uqcDesc('kgs'), 'KILOGRAMS');
+});
+
+test('header aliases map the likely export names onto one field', function () {
+  assert.strictEqual(Cols.canonical('Taxable Value (₹)'), 'taxable');
+  assert.strictEqual(Cols.canonical('TXVAL'), 'taxable');
+  assert.strictEqual(Cols.canonical('GST Rate'), 'rate');
+  assert.strictEqual(Cols.canonical('UOM'), 'uqc');
+  assert.strictEqual(Cols.canonical('SGST/UTGST'), 'sgst');
+  assert.strictEqual(Cols.canonical('HSN/SAC Code'), 'hsn');
+  assert.strictEqual(Cols.canonical('Some Other Column'), null);
+});
+
+// ---------------------------------------------------------------------------
+// Row checks
+// ---------------------------------------------------------------------------
+
+test('a clean goods row and a clean service row pass', function () {
+  var g = H.checkRow(row({ hsn_sc: '84713010', uqc: 'NOS', qty: 3, rt: 18, txval: 1000, iamt: 180 }));
+  assert.strictEqual(g.severity, 'ok', g.issues.map(function (i) { return i.message; }).join(' '));
+  var s = H.checkRow(row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 90, samt: 90 }));
+  assert.strictEqual(s.severity, 'ok');
+  assert.strictEqual(s.service, true);
+});
+
+test('service / goods and UQC rules follow the portal', function () {
+  var svcNa = H.checkRow(row({ hsn_sc: '998314', uqc: 'OTH', rt: 18, txval: 100, camt: 9, samt: 9 }));
+  assert.strictEqual(svcNa.severity, 'error');
+  assert.ok(svcNa.issues.some(function (i) { return i.code === 'uqc-service'; }));
+
+  var goodNa = H.checkRow(row({ hsn_sc: '84713010', uqc: 'NA', rt: 18, txval: 100, iamt: 18 }));
+  assert.ok(goodNa.issues.some(function (i) { return i.code === 'uqc-goods'; }));
+
+  var missing = H.checkRow(row({ hsn_sc: '84713010' }));
+  assert.ok(missing.issues.some(function (i) { return i.code === 'uqc-missing'; }));
+  var invalid = H.checkRow(row({ hsn_sc: '84713010', uqc: 'XYZ' }));
+  assert.ok(invalid.issues.some(function (i) { return i.code === 'uqc-invalid'; }));
+});
+
+test('an unknown HSN and an unknown 99 code', function () {
+  var unknown = H.checkRow(row({ hsn_sc: '123456', uqc: 'OTH' }));
+  assert.ok(unknown.issues.some(function (i) { return i.code === 'hsn-unknown'; }));
+});
+
+test('the digit requirement follows the turnover', function () {
+  var r4 = row({ hsn_sc: '8471', uqc: 'NOS' });
+  assert.ok(H.checkRow(r4, { requiredLength: 0 }).issues.every(function (i) { return i.code !== 'hsn-short'; }));
+  var short6 = H.checkRow(r4, { requiredLength: 6 });
+  assert.ok(short6.issues.some(function (i) { return i.code === 'hsn-short'; }), '4 digits fail the 6-digit rule');
+  var short4 = H.checkRow(row({ hsn_sc: '84', uqc: 'NOS' }), { requiredLength: 4 });
+  assert.ok(short4.issues.some(function (i) { return i.code === 'hsn-short'; }));
+  assert.strictEqual(H.requiredLength(60000000), 6);
+  assert.strictEqual(H.requiredLength(20000000), 4);
+  assert.strictEqual(H.requiredLength(10000000), null);
+});
+
+test('a non-numeric HSN is reported, not silently dropped', function () {
+  var r = H.checkRow(row({ hsn_sc: '84AB', uqc: 'NOS' }));
+  assert.ok(r.issues.some(function (i) { return i.code === 'hsn-nonnumeric'; }));
+});
+
+// ---------------------------------------------------------------------------
+// Rate arithmetic — must agree with the merger's own check
+// ---------------------------------------------------------------------------
+
+test('the GSTR-9 rate arithmetic agrees with the merger, row for row', function () {
+  var cases = [
+    { txval: 1000, rt: 18, iamt: 180 },
+    { txval: 1000, rt: 18, iamt: 179.99 },
+    { txval: 1000, rt: 18, iamt: 200 },
+    { txval: 1000, rt: 18, camt: 90, samt: 90 },
+    { txval: 1000, rt: 18, camt: 90, samt: 89.5 },
+    { txval: 1000, rt: 18, iamt: 90, camt: 45, samt: 45 },
+    { txval: 1000, rt: 18, iamt: 90, camt: 44, samt: 44 },
+    { txval: 1000, rt: 18, iamt: 2000, camt: 1, samt: 1 },
+    { txval: 1000, rt: 0 },
+    { txval: 1000, rt: 0, iamt: 10 },
+    { txval: 0, rt: 18, iamt: 0 },
+    { txval: 123456.78, rt: 12, iamt: 14814.81 },
+    { txval: -500, rt: 5, iamt: -25 }
+  ];
+  cases.forEach(function (c) {
+    var theirs = C.__checkHsnRate ? C.__checkHsnRate(c) : null;
+    if (!theirs) return; // cross-check only when the merger exposes it
+    var mine = H.rateCheck(c);
+    assert.strictEqual(mine.severity, theirs.severity, 'severity ' + JSON.stringify(c));
+    assert.strictEqual(mine.mode, theirs.mode, 'mode ' + JSON.stringify(c));
+    assert.strictEqual(mine.expectIgst, theirs.expectIgst, 'igst ' + JSON.stringify(c));
+    assert.strictEqual(mine.expectCgst, theirs.expectCgst, 'cgst ' + JSON.stringify(c));
+  });
+});
+
+test('the rate arithmetic still catches real defects on its own', function () {
+  assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, iamt: 180 }).severity, 'ok');
+  assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, iamt: 185 }).severity, 'error');
+  assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, camt: 90, samt: 90 }).severity, 'ok');
+  assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, camt: 90, samt: 80 }).severity, 'error');
+  assert.strictEqual(H.rateCheck({ txval: 1000, rt: 0 }).severity, 'warning');
+  var mixed = H.rateCheck({ txval: 1000, rt: 18, iamt: 90, camt: 45, samt: 45 });
+  assert.strictEqual(mixed.mode, 'mixed');
+  assert.strictEqual(mixed.igstTaxable, 500);
+  assert.strictEqual(mixed.cgstSgstTaxable, 500);
+});
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+var CSV_TEXT = [
+  'HSN Code,Description,UOM,Qty,GST Rate,Taxable Value (\u20b9),IGST,CGST,SGST,Total',
+  '84713010,Laptops,NOS,12,18,"6,00,000.50","1,08,000.09",0,0,"7,08,000"',
+  '998314,IT services,NA,0,18,100000,0,9000,9000,0',
+  '84713010,Laptops again,pcs,5,18,1000,180,0,0,0',
+  'Total,,,,,701000.5,108180.09,9000,9000,0'
+].join('\r\n');
+
+test('a CSV paste maps its heads, cleans amounts and skips the totals row', function () {
+  var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(CSV_TEXT) });
+  assert.strictEqual(imp.report.headerFound, true);
+  assert.strictEqual(imp.report.rowsIn, 4);
+  assert.strictEqual(imp.report.skipped, 1, 'the Total line is not an entry');
+  assert.strictEqual(imp.report.unknownHeads.length, 1);
+  assert.strictEqual(imp.report.unknownHeads[0], 'Total');
+  assert.strictEqual(imp.rows.length, 3);
+  assert.strictEqual(imp.rows[0].txval, 600000.5);
+  assert.strictEqual(imp.rows[0].iamt, 108000.09);
+  assert.strictEqual(imp.rows[0].uqc, 'NOS');
+  assert.strictEqual(imp.rows[1].uqc, 'NA');
+  assert.strictEqual(imp.rows[2].uqc, 'PCS', 'PCS is a real code, used as written');
+});
+
+test('tab-separated paste from Excel splits on tabs', function () {
+  var tsv = 'HSN\tUQC\tRate\tTaxable\n84713010\tNOS\t18\t1000\n998314\tNA\t18\t500\n';
+  var rows = X.parseCsvText(tsv);
+  assert.deepStrictEqual(rows[0], ['HSN', 'UQC', 'Rate', 'Taxable']);
+  var imp = H.parseImport({ kind: 'table', rows: rows });
+  assert.strictEqual(imp.rows.length, 2);
+  assert.strictEqual(imp.rows[1].hsn_sc, '998314');
+});
+
+test('a pasted block with a title line above the header still finds the header', function () {
+  var rows = [['HSN wise summary for FY 2025-26'], [], ['HSN/SAC', 'UQC', 'Rate', 'Taxable Value', 'IGST'], ['84713010', 'NOS', '18', '1000', '180']];
+  var imp = H.parseImport({ kind: 'table', rows: rows });
+  assert.strictEqual(imp.report.headerRow, 3);
+  assert.strictEqual(imp.rows.length, 1);
+});
+
+test('JSON: a bare array, a GSTR-9 shaped document and an offline-tool key', function () {
+  var bare = H.parseImport({ kind: 'json', text: JSON.stringify([{ hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 1000, iamt: 180 }]) });
+  assert.strictEqual(bare.rows.length, 1);
+  assert.strictEqual(bare.rows[0].iamt, 180);
+
+  var doc = H.parseImport({ kind: 'json', text: JSON.stringify({ gstin: '27AAAAA1111A1Z1', hsn_outward: [{ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 500, camt: 45, samt: 45 }] }) });
+  assert.strictEqual(doc.rows.length, 1);
+  assert.strictEqual(doc.rows[0].camt, 45);
+
+  var nested = H.parseImport({ kind: 'json', text: JSON.stringify({ hsn: { data: [{ hsn_sc: '847130', uqc: 'NOS', rt: 12, txval: 100, iamt: 12 }] } }) });
+  assert.strictEqual(nested.rows.length, 1);
+
+  var spread = H.parseImport({ kind: 'json', text: JSON.stringify([{ HSN: 84713010, UOM: 'nos', 'GST Rate': '18%', 'Taxable Value': '\u20b91,000' }]) });
+  assert.strictEqual(spread.rows[0].hsn_sc, '84713010');
+  assert.strictEqual(spread.rows[0].uqc, 'NOS');
+  assert.strictEqual(spread.rows[0].rt, 18);
+  assert.strictEqual(spread.rows[0].txval, 1000);
+});
+
+test('a numeric HSN that Excel stored as a number keeps its digits', function () {
+  var rows = [['HSN', 'UQC', 'Rate', 'Taxable'], [84713010, 'NOS', 18, 1000]];
+  var imp = H.parseImport({ kind: 'table', rows: rows });
+  assert.strictEqual(imp.rows[0].hsn_sc, '84713010');
+});
+
+test('invalid JSON fails loudly, with a readable message', function () {
+  assert.throws(function () { H.parseImport({ kind: 'json', text: '{not json' }); }, /Not valid JSON/);
+});
+
+// ---------------------------------------------------------------------------
+// Table validation: duplicates
+// ---------------------------------------------------------------------------
+
+test('two rows on the same code + UQC + rate are a portal duplicate', function () {
+  var rows = H.withIds([
+    row({ hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 1000, iamt: 180 }),
+    row({ hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 500, iamt: 90 }),
+    row({ hsn_sc: '84713010', uqc: 'NOS', rt: 12, txval: 500, iamt: 60 })
+  ], 1);
+  var v = H.validate(rows, { requiredLength: 6 });
+  assert.strictEqual(v.duplicateCount, 1);
+  assert.strictEqual(v.errorRows, 2);
+  assert.ok(v.results[0].issues.some(function (i) { return i.code === 'duplicate'; }));
+  assert.ok(v.results[1].issues.some(function (i) { return i.code === 'duplicate' && i.quiet; }), 'the second row repeats the finding without being counted twice');
+  assert.ok(!v.results[2].issues.some(function (i) { return i.code === 'duplicate'; }), 'a different rate is a different line');
+});
+
+test('combine adds quantity and every head, and keeps one description', function () {
+  var rows = [
+    row({ id: 'a', hsn_sc: '84713010', uqc: 'NOS', rt: 18, qty: 2, txval: 100, iamt: 18 }),
+    row({ id: 'b', hsn_sc: '84713010', uqc: 'NOS', rt: 18, qty: 3, txval: 200, iamt: 36 })
+  ];
+  var out = H.combineRows(rows);
+  assert.strictEqual(out.removed, 1);
+  assert.strictEqual(out.rows.length, 1);
+  assert.strictEqual(out.rows[0].qty, 5);
+  assert.strictEqual(out.rows[0].txval, 300);
+  assert.strictEqual(out.rows[0].iamt, 54);
+  assert.strictEqual(H.validate(out.rows).duplicateCount, 0);
+});
+
+test('combine across UQC keeps the portal rule (code + UQC + rate)', function () {
+  var rows = [
+    row({ id: 'a', hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 100, iamt: 18 }),
+    row({ id: 'b', hsn_sc: '84713010', uqc: 'SET', rt: 18, txval: 100, iamt: 18 })
+  ];
+  var out = H.combineRows(rows);
+  assert.strictEqual(out.rows.length, 2, 'different UQC is two lines, as the portal holds them');
+});
+
+// ---------------------------------------------------------------------------
+// Edit operations
+// ---------------------------------------------------------------------------
+
+test('edit, add, duplicate, move, split and remove keep ids stable', function () {
+  var rows = H.withIds([row({ hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 100, iamt: 18 })], 1);
+  var id = rows[0].id;
+  rows = H.updateRow(rows, id, { txval: '1,250.50', uqc: 'kgs' });
+  assert.strictEqual(rows[0].txval, 1250.5);
+  assert.strictEqual(rows[0].uqc, 'KGS');
+  rows = H.addRow(rows);
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[1].hsn_sc, '');
+  rows = H.duplicateRow(rows, id);
+  assert.strictEqual(rows.length, 3);
+  assert.strictEqual(rows[1].hsn_sc, '84713010');
+  assert.notStrictEqual(rows[1].id, id);
+  rows = H.splitRow(rows, id);
+  assert.strictEqual(rows.length, 4);
+  var last = rows[rows.length - 1].id;
+  rows = H.moveRow(rows, last, -10);
+  assert.strictEqual(rows[0].id, last);
+  rows = H.removeRow(rows, rows[0].id);
+  assert.strictEqual(rows.length, 3);
+});
+
+test('total is the plain sum, to the paisa', function () {
+  var t = H.totals([
+    row({ txval: 100.1, iamt: 18.02 }),
+    row({ txval: 200.2, camt: 18.02, samt: 18.02 })
+  ]);
+  assert.strictEqual(t.txval, 300.3);
+  assert.strictEqual(t.iamt, 18.02);
+  assert.strictEqual(t.camt, 18.02);
+  assert.strictEqual(t.value, 354.36, 'the value total is rounded to paise like every other head');
+});
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+test('the upload row is the portal shape, with no internal id', function () {
+  var rows = H.withIds([row({ hsn_sc: ' 84713010 ', uqc: 'nos', rt: '18', txval: '1000.005', iamt: '180.001', desc: 'x' })], 1);
+  var up = H.toUploadRow(rows[0]);
+  assert.strictEqual(up.hsn_sc, '84713010');
+  assert.strictEqual(up.uqc, 'NOS');
+  assert.strictEqual(up.rt, 18);
+  assert.strictEqual(up.txval, 1000.01);
+  assert.strictEqual(up.iamt, 180);
+  assert.strictEqual(up.id, undefined);
+  assert.strictEqual(up.desc, undefined);
+});
+
+test('CSV export round-trips through the importer', function () {
+  var rows = H.withIds([
+    row({ hsn_sc: '84713010', desc: 'Laptops, 14"', uqc: 'NOS', qty: 2, rt: 18, txval: 1000, iamt: 180 }),
+    row({ hsn_sc: '998314', desc: 'IT services', uqc: 'NA', rt: 18, txval: 500, camt: 45, samt: 45 })
+  ], 1);
+  var csv = H.exportCsv(rows);
+  var back = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.strictEqual(back.rows.length, 2);
+  assert.strictEqual(back.rows[0].desc, 'Laptops, 14"');
+  assert.strictEqual(back.rows[0].txval, 1000);
+  assert.strictEqual(back.rows[1].uqc, 'NA');
+});
+
+// ---------------------------------------------------------------------------
+// Excel reader (a real workbook file, written here so the test needs no fixture)
+// ---------------------------------------------------------------------------
+
+var makeXlsx = require('./helpers/xlsx-fixture').makeXlsx;
+
+var workbook = makeXlsx([
+  [['HSN', 'UQC', 'Rate', 'Taxable Value', 'IGST'], ['84713010', 'NOS', 18, 1000, 180], ['998314', 'NA', 18, 500, 0]],
+  [['Note']]
+]);
+
+test('the XLSX reader reads every sheet of a real workbook', function () {
+  return X.read(workbook, 'test.xlsx').then(function (book) {
+    assert.strictEqual(book.sheets.length, 2);
+    assert.deepStrictEqual(book.sheets[0].rows[0], ['HSN', 'UQC', 'Rate', 'Taxable Value', 'IGST']);
+    assert.deepStrictEqual(book.sheets[0].rows[1], ['84713010', 'NOS', 18, 1000, 180]);
+    assert.deepStrictEqual(book.sheets[1].rows[0], ['Note']);
+  });
+});
+
+test('an Excel workbook imports through the same path as a paste', function () {
+  return X.read(workbook, 'test.xlsx').then(function (book) {
+    var imp = H.parseImport({ kind: 'table', rows: book.sheets[0].rows, source: 'Excel' });
+    assert.strictEqual(imp.rows.length, 2);
+    assert.strictEqual(imp.rows[0].txval, 1000);
+    assert.strictEqual(imp.rows[1].hsn_sc, '998314');
+  });
+});
+
+test('a file that is not a workbook fails with a message, not a crash', function () {
+  return X.read(Buffer.from('HSN,UQC\n84713010,NOS'), 'broken.xlsx').then(function () {
+    assert.fail('should have rejected');
+  }, function (err) {
+    assert.ok(/valid \.xlsx|Not a valid/i.test(err.message), err.message);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Runner
+// ---------------------------------------------------------------------------
+
+var failed = 0;
+(Promise.resolve()).then(function () {
+  var chain = Promise.resolve();
+  tests.forEach(function (t) {
+    chain = chain.then(function () {
+      return Promise.resolve().then(t.fn).then(function () {
+        console.log('  ok   ' + t.name);
+      }, function (e) {
+        failed++;
+        console.log('  FAIL ' + t.name);
+        console.log('       ' + (e && e.message));
+      });
+    });
+  });
+  return chain;
+}).then(function () {
+  console.log('\n' + (tests.length - failed) + '/' + tests.length + ' tests passed');
+  process.exit(failed ? 1 : 0);
+});

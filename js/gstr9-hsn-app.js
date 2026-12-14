@@ -1,0 +1,899 @@
+/*
+ * GSTR-9 HSN Summary — UI controller.
+ *
+ * Reuses the merger's edit-cell pattern (a value in a cell, the change goes
+ * through updateRow and the table re-renders) and its HSN rate arithmetic,
+ * through GSTR9HSN. The page owns only: two tables (outward / inward), the
+ * import box, the toolbar, and downloading.
+ */
+(function () {
+  'use strict';
+
+  var H = window.GSTR9HSN;
+  var Core = window.GSTR1Core;
+  var Masters = window.GSTMasters;
+  var X = window.GSTXlsx;
+  var Cols = window.GSTColumns;
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var state = {
+    table: 'outward',
+    outward: [],
+    inward: [],
+    turnoverKnown: false,
+    turnover: null,
+    above5Cr: false,
+    undo: [],
+    filter: '',
+    importText: '',
+    importFile: null
+  };
+
+  // ---------------------------------------------------------------------------
+  // helpers
+  // ---------------------------------------------------------------------------
+
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function attr(v) { return esc(v); }
+  function money(n) { return '\u20b9' + Core.formatINR(n); }
+  function plural(n, one, many) { return n === 1 ? one : (many || one + 's'); }
+
+  var ICONS = {
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+    upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="m19 6-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    merge: '<path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6"/><circle cx="6" cy="3" r="2"/><circle cx="18" cy="21" r="2"/><path d="M18 3v6a3 3 0 0 1-3 3H9a3 3 0 0 0-3 3v6"/><circle cx="18" cy="3" r="2"/><circle cx="6" cy="21" r="2"/>',
+    split: '<path d="M12 3v6"/><path d="M12 9 6 15v6"/><path d="M12 9l6 6v6"/>',
+    code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>',
+    up: '<path d="m18 15-6-6-6 6"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/>',
+    spread: '<path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 4v16M15 4v16"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'
+  };
+  function icon(name, cls) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"' +
+      (cls ? ' class="' + attr(cls) + '"' : '') + '>' + (ICONS[name] || ICONS.info) + '</svg>';
+  }
+
+  var NEW_KEY = '__NEW-NEW-ROW__';
+  function isNew(row) { return !row.hsn_sc || row.hsn_sc === NEW_KEY; }
+
+  var COLUMNS = [
+    { field: 'hsn_sc', label: 'HSN / SAC', type: 'text', wide: false },
+    { field: 'desc', label: 'Description', type: 'text', wide: true },
+    { field: 'uqc', label: 'UQC', type: 'text', wide: false },
+    { field: 'qty', label: 'Quantity', type: 'number' },
+    { field: 'rt', label: 'Rate %', type: 'number' },
+    { field: 'txval', label: 'Taxable value', type: 'number' },
+    { field: 'iamt', label: 'IGST', type: 'number' },
+    { field: 'camt', label: 'CGST', type: 'number' },
+    { field: 'samt', label: 'SGST / UTGST', type: 'number' },
+    { field: 'csamt', label: 'Cess', type: 'number' }
+  ];
+
+  var groups = { outward: 'gstr9-t17', inward: 'gstr9-t18' };
+
+  // ---------------------------------------------------------------------------
+  // persistence (local only; clearing site data clears the tables)
+  // ---------------------------------------------------------------------------
+
+  function save() {
+    try {
+      localStorage.setItem(groups.outward, JSON.stringify({ rows: state.outward, turnoverKnown: state.turnoverKnown, turnover: state.turnover, above5Cr: state.above5Cr }));
+      localStorage.setItem(groups.inward, JSON.stringify({ rows: state.inward }));
+    } catch (e) { /* private mode: keep working, just do not persist */ }
+  }
+
+  function load() {
+    try {
+      var o = JSON.parse(localStorage.getItem(groups.outward) || 'null');
+      if (o) {
+        state.outward = H.withIds(o.rows || [], 1);
+        state.turnoverKnown = !!o.turnoverKnown;
+        state.turnover = o.turnover || null;
+        state.above5Cr = !!o.above5Cr;
+      }
+      var i = JSON.parse(localStorage.getItem(groups.inward) || 'null');
+      if (i) state.inward = H.withIds(i.rows || [], 1);
+    } catch (e) { /* start empty */ }
+  }
+
+  function currentRows() { return state.table === 'inward' ? state.inward : state.outward; }
+  function setRows(rows) {
+    if (state.table === 'inward') state.inward = rows; else state.outward = rows;
+  }
+
+  function pushUndo(label) {
+    state.undo.push({ table: state.table, rows: currentRows().map(H.cloneRow), label: label });
+    if (state.undo.length > 50) state.undo.shift();
+    updateUndoButton();
+  }
+
+  function undo() {
+    var last = state.undo.pop();
+    if (!last) return;
+    state.table = last.table;
+    if (last.table === 'inward') state.inward = last.rows; else state.outward = last.rows;
+    updateUndoButton();
+    commit('Undone: ' + last.label);
+  }
+
+  function updateUndoButton() {
+    var b = $('#undoBtn');
+    if (!b) return;
+    b.disabled = !state.undo.length;
+    b.title = state.undo.length ? 'Undo ' + state.undo[state.undo.length - 1].label : 'Nothing to undo';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Commit: validate, persist, redraw the parts that are not the grid, then
+  // re-render the grid while keeping focus and caret where the user was.
+  // ---------------------------------------------------------------------------
+
+  function validateOptions() {
+    var required = state.above5Cr ? 6 : (state.turnoverKnown && state.turnover ? H.requiredLength(state.turnover) : 0);
+    return { requiredLength: required || 0 };
+  }
+
+  function commit(message, focusSelector) {
+    var active = document.activeElement;
+    if (!focusSelector && active && active.getAttribute && (active.getAttribute('data-hsn-field'))) {
+      focusSelector = { id: active.getAttribute('data-ident'), field: active.getAttribute('data-hsn-field'), caret: caretOf(active) };
+    }
+    save();
+    renderSummary();
+    renderGrid();
+    renderStatus();
+    renderIssues();
+    updateUndoButton();
+    if (focusSelector) restoreFocus(focusSelector);
+    if (message) toast(message);
+  }
+
+  function caretOf(input) {
+    try { return { start: input.selectionStart, end: input.selectionEnd }; } catch (e) { return null; }
+  }
+
+  function restoreFocus(target) {
+    var sel = '[data-ident="' + String(target.id).replace(/"/g, '\\"') + '"][data-hsn-field="' + target.field + '"]';
+    var el = document.querySelector(sel);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (target.caret && typeof el.setSelectionRange === 'function') {
+      try { el.setSelectionRange(target.caret.start, target.caret.end); } catch (e) { /* number inputs */ }
+    }
+  }
+
+  function toast(message) {
+    var el = $('#toast');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render: header totals and the two-table switch
+  // ---------------------------------------------------------------------------
+
+  function renderSummary() {
+    var out = H.validate(state.outward, validateOptions());
+    var inw = H.validate(state.inward, validateOptions());
+    var el = $('#hsnSummary');
+    if (!el) return;
+    var totalTax = out.totals.iamt + out.totals.camt + out.totals.samt + out.totals.csamt;
+    var dupCount = out.duplicateCount + inw.duplicateCount;
+    var errCount = out.errorRows + inw.errorRows;
+    el.innerHTML = [
+      stat('Rows', (out.totals.rows + inw.totals.rows).toLocaleString('en-IN'), out.totals.rows + ' outward · ' + inw.totals.rows + ' inward'),
+      stat('Taxable value', money(out.totals.txval), 'outward · Table 17'),
+      stat('Tax', money(totalTax), 'IGST ' + Core.compactINR(out.totals.iamt) + ' · CGST ' + Core.compactINR(out.totals.camt) + ' · SGST ' + Core.compactINR(out.totals.samt)),
+      stat('Portal match', errCount ? errCount + ' ' + plural(errCount, 'row') + ' to fix' : 'Ready', dupCount ? dupCount + ' duplicate ' + plural(dupCount, 'key') : (errCount ? 'see the red rows' : 'codes, UQC and rate all match'),
+        errCount ? 'err' : 'ok')
+    ].join('');
+    // tab counts
+    var bOut = $('#tab-count-outward'), bIn = $('#tab-count-inward');
+    if (bOut) bOut.textContent = state.outward.length;
+    if (bIn) bIn.textContent = state.inward.length;
+  }
+
+  function stat(label, value, foot, kind) {
+    return '<div class="stat-card">' +
+      '<div class="stat-label">' + esc(label) + '</div>' +
+      '<div class="stat-value">' + esc(value) + '</div>' +
+      '<div class="stat-foot' + (kind === 'err' ? ' warn' : '') + '">' + esc(foot) + '</div>' +
+      '</div>';
+  }
+
+  function renderStatus() {
+    var v = H.validate(currentRows(), validateOptions());
+    var el = $('#gridStatus');
+    if (!el) return;
+    var t = v.totals;
+    el.innerHTML = '<span>' + t.rows + ' ' + plural(t.rows, 'row') + '</span>' +
+      '<span class="sep">·</span><span>taxable <b>' + esc(money(t.txval)) + '</b></span>' +
+      '<span class="sep">·</span><span>tax <b>' + esc(money(t.iamt + t.camt + t.samt + t.csamt)) + '</b></span>' +
+      (v.errorRows ? '<span class="sep">·</span><span style="color:var(--rose)">' + v.errorRows + ' ' + plural(v.errorRows, 'row') + ' with errors</span>' : '') +
+      (state.filter ? '<span class="sep">·</span><span>filtered</span>' : '');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render: the grid
+  // ---------------------------------------------------------------------------
+
+  function visibleRows(rows) {
+    var filter = state.filter.trim().toUpperCase();
+    if (!filter) return rows;
+    return rows.filter(function (r) {
+      return String(r.hsn_sc || '').toUpperCase().indexOf(filter) !== -1 ||
+        String(r.desc || '').toUpperCase().indexOf(filter) !== -1 ||
+        String(r.uqc || '').toUpperCase().indexOf(filter) !== -1;
+    });
+  }
+
+  function renderGrid() {
+    var el = $('#hsnGrid');
+    if (!el) return;
+    var rows = currentRows();
+    var v = H.validate(rows, validateOptions());
+    var shown = visibleRows(rows);
+    if (!shown.length) {
+      el.innerHTML = emptyState();
+      return;
+    }
+    var head = '<div class="table-wrap edit-wrap"><table class="edit-table hsn-table"><thead><tr>' +
+      '<th class="col-idx">#</th>' +
+      COLUMNS.map(function (c) { return '<th' + (c.wide ? ' class="col-wide"' : '') + '>' + esc(c.label) + '</th>'; }).join('') +
+      '<th class="col-issue">Portal</th><th class="col-actions"></th></tr></thead><tbody>' +
+      shown.map(function (r) {
+        var res = v.byId[r.id];
+        return rowHtml(r, res, rows.indexOf(r) + 1);
+      }).join('') +
+      '</tbody></table></div>';
+    el.innerHTML = head;
+  }
+
+  function rowHtml(row, res, index) {
+    var dup = res && res.issues.some(function (i) { return i.code === 'duplicate'; });
+    // Highlight only the field a finding names. A row-level error that names
+    // no field (a duplicate) marks the row, not every cell in it.
+    var issueFields = {};
+    (res ? res.issues : []).forEach(function (i) { if (i.code !== 'duplicate') issueFields[i.field] = issueFields[i.field] || i.severity; });
+    var cls = 'row-' + (res ? res.severity : 'ok');
+    if (isNew(row)) cls += ' row-added';
+    if (dup) cls += ' row-dup';
+
+    var cells = COLUMNS.map(function (c) {
+      return '<td' + (c.wide ? ' class="col-wide"' : '') + '>' + cellInput(row, c, issueFields[c.field]) + '</td>';
+    }).join('');
+
+    var badge = '';
+    if (res) {
+      var shown = res.issues.filter(function (i) { return !i.quiet; });
+      if (res.severity === 'error') {
+        badge = '<button class="status warn issue-chip" data-action="row-issues" data-id="' + attr(row.id) + '" title="' + attr(res.issues.filter(function (i) { return i.severity === 'error'; }).map(function (i) { return i.message; }).join(' ')) + '">' + icon('alert') + Math.max(1, shown.filter(function (i) { return i.severity === 'error'; }).length) + '</button>';
+      } else if (res.severity === 'warning') {
+        badge = '<button class="status info issue-chip" data-action="row-issues" data-id="' + attr(row.id) + '" title="' + attr(res.issues.map(function (i) { return i.message; }).join(' ')) + '">' + icon('info') + 'check</button>';
+      } else {
+        badge = '<span class="status ok issue-chip is-ok" title="Valid on the portal">' + icon('check') + 'ok</span>';
+      }
+    }
+
+    var actions = '<div class="row-tools">' +
+      '<button class="row-bin" data-action="dup-row" data-id="' + attr(row.id) + '" title="Duplicate this row">' + icon('copy') + '</button>' +
+      '<button class="row-bin" data-action="split-row" data-id="' + attr(row.id) + '" title="Split into two rows (one HSN / rate per row)">' + icon('split') + '</button>' +
+      '<button class="row-bin" data-action="move-up" data-id="' + attr(row.id) + '" title="Move up">' + icon('up') + '</button>' +
+      '<button class="row-bin" data-action="move-down" data-id="' + attr(row.id) + '" title="Move down">' + icon('down') + '</button>' +
+      '<button class="row-bin" data-action="delete-row" data-id="' + attr(row.id) + '" title="Delete this row">' + icon('trash') + '</button>' +
+      '</div>';
+
+    return '<tr class="' + cls + '" data-row="' + attr(row.id) + '">' +
+      '<td class="col-idx mono">' + index + '</td>' + cells +
+      '<td class="col-issue">' + badge + '</td>' +
+      '<td class="col-actions">' + actions + '</td></tr>' +
+      (res && res.issues.length
+        ? '<tr class="row-issues-line ' + res.severity + '" data-for="' + attr(row.id) + '"><td colspan="' + (COLUMNS.length + 3) + '"><div class="issue-list">' +
+          res.issues.map(function (i) { return '<span class="issue-line">' + icon(i.severity === 'error' ? 'alert' : 'info') + esc(i.message) + '</span>'; }).join('') +
+          '</div></td></tr>'
+        : '');
+  }
+
+  function cellInput(row, col, severity) {
+    var value = row[col.field];
+    var cls = 'cell-input' + (col.type === 'number' ? ' num' : '') +
+      (col.field === 'hsn_sc' ? ' mono' : '') +
+      (isNew(row) && (col.field === 'hsn_sc' || col.field === 'uqc') ? ' is-empty' : '') +
+      (severity === 'error' ? ' is-invalid' : severity === 'warning' ? ' is-warn' : '');
+    if (col.field === 'uqc') {
+      var uqc = H.normalizeUqc(value);
+      var valid = Masters.uqcValid(uqc);
+      var service = H.isServiceCode(row.hsn_sc);
+      var title = valid ? Masters.uqcDesc(uqc) : 'Not a portal UQC';
+      return '<div class="uqc-cell">' +
+        '<input class="' + cls + '" list="uqcList" data-hsn-field="uqc" data-ident="' + attr(row.id) + '" ' +
+        'value="' + attr(value || '') + '" placeholder="' + (service ? 'NA' : 'UQC') + '" title="' + attr(title) + '" autocomplete="off" spellcheck="false">' +
+        (valid ? '<span class="uqc-dot ' + (service && uqc === 'NA' ? 'svc' : 'ok') + '" title="' + attr(title) + '"></span>'
+          : (String(value || '').trim() ? '<span class="uqc-dot bad" title="Not a valid UQC"></span>' : '')) +
+        '</div>';
+    }
+    var isNum = col.type === 'number';
+    return '<input class="' + cls + '" data-hsn-field="' + col.field + '" data-ident="' + attr(row.id) + '" ' +
+      (isNum ? 'inputmode="decimal" ' : '') +
+      'value="' + attr(value === undefined || value === null ? '' : value) + '" placeholder="' + (col.field === 'hsn_sc' ? 'HSN or SAC' : isNum ? '0' : '') + '" ' +
+      (col.field === 'desc' ? 'title="Optional description" ' : '') +
+      (col.field === 'hsn_sc' ? 'list="hsnList" autocomplete="off" spellcheck="false" ' : '') +
+      (col.field === 'rt' ? 'step="0.01" ' : '') +
+      '>';
+  }
+
+  function emptyState() {
+    if (state.filter) {
+      return '<p class="empty-state">' + icon('search') + 'No row matches “' + esc(state.filter) + '”. <button class="btn btn-ghost btn-sm" data-action="clear-filter">Clear the filter</button></p>';
+    }
+    return '<p class="empty-state">' + icon('table') +
+      'No HSN rows yet. Paste a block from Excel above, drop a file, or ' +
+      '<button class="link-btn" data-action="add-row">add a blank row</button> and type it in.</p>';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Import
+  // ---------------------------------------------------------------------------
+
+  function importPaste() {
+    var text = ($('#importText') || {}).value || '';
+    if (!text.trim()) { toast('Paste the rows first'); return; }
+    // A block copied out of Excel is tab-separated; a JSON document pasted in
+    // is recognised by its first character, so one box serves both.
+    if (X.looksLikeJson(text)) {
+      applyImport({ kind: 'json', text: text, source: 'paste' }, 'Paste (JSON)');
+    } else {
+      applyImport({ kind: 'table', rows: X.parseCsvText(text), source: 'paste' }, 'Paste');
+    }
+  }
+
+  function importFile() {
+    var input = $('#importFile');
+    if (!input || !input.files || !input.files.length) { toast('Choose a file first'); return; }
+    var file = input.files[0];
+    var kind = importKind(file.name);
+    var reader = new FileReader();
+    reader.onload = function () {
+      var buf = reader.result;
+      handleFileBuffer(buf, file.name, kind);
+    };
+    reader.onerror = function () { setImportMessage('err', 'The browser could not read that file.'); };
+    reader.readAsArrayBuffer(file);
+    input.value = '';
+  }
+
+  function importKind(name) {
+    if (/\.json$/i.test(name)) return 'json';
+    return 'table';
+  }
+
+  function handleFileBuffer(buf, name, kind) {
+    if (kind === 'json') {
+      var text = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+      applyImport({ kind: 'json', text: text, source: name }, name);
+      return;
+    }
+    X.read(buf, name).then(function (book) {
+      var sheetIndex = Number(($('#importSheet') || {}).value || 0);
+      var sheet = book.sheets[sheetIndex] || book.sheets[0];
+      if (!sheet) { setImportMessage('err', 'That workbook has no sheet.'); return; }
+      fillSheetPicker(book.sheets, sheetIndex);
+      applyImport({ kind: 'table', rows: sheet.rows, source: name }, name + ' · ' + sheet.name);
+    }, function (err) {
+      setImportMessage('err', err.message || 'Could not read that file.');
+    });
+  }
+
+  function fillSheetPicker(sheets, active) {
+    var el = $('#importSheetWrap');
+    var sel = $('#importSheet');
+    if (!el || !sel) return;
+    if (sheets.length < 2) { el.hidden = true; return; }
+    el.hidden = false;
+    sel.innerHTML = sheets.map(function (s, i) {
+      return '<option value="' + i + '"' + (i === Number(active) ? ' selected' : '') + '>' + esc(s.name) + ' (' + s.rows.length + ' rows)</option>';
+    }).join('');
+  }
+
+  function applyImport(input, label) {
+    var parsed;
+    try { parsed = H.parseImport(input); }
+    catch (e) { setImportMessage('err', e.message); return; }
+    var rows = parsed.rows;
+    if (!rows.length) {
+      setImportMessage('err', 'No HSN rows found. ' + (parsed.report.headerFound === false ? 'The header row ("HSN", "UQC", "Rate", "Taxable value") was not found.' : 'The rows are empty.'));
+      return;
+    }
+    pushUndo('import ' + label);
+    // Append, then offer to combine anything that now repeats: two sources
+    // often carry the same code, and the portal holds one line per key.
+    setRows(currentRows().concat(H.withIds(rows, Date.now())));
+    var v = H.validate(currentRows(), validateOptions());
+    commit('');
+    setImportMessage('ok',
+      'Imported ' + rows.length + ' ' + plural(rows.length, 'row') + ' from ' + label +
+      (parsed.report.skipped ? ', skipped ' + parsed.report.skipped + ' blank or total ' + plural(parsed.report.skipped, 'line') : '') +
+      (parsed.report.unknownHeads && parsed.report.unknownHeads.length ? '. Ignored columns: ' + parsed.report.unknownHeads.map(function (h) { return '“' + h + '”'; }).join(', ') : '') +
+      '. ' + mappedSummary(parsed.report.columns) +
+      (v.duplicateCount ? ' ' + v.duplicateCount + ' repeated key' + (v.duplicateCount === 1 ? '' : 's') + ' — use Combine.' : ''));
+    if ($('#importText')) $('#importText').value = '';
+  }
+
+  function mappedSummary(columns) {
+    if (!columns) return '';
+    var parts = Object.keys(columns).map(function (f) { return (H.LABELS[fieldToKey(f)] || f) + ' ← “' + columns[f] + '”'; });
+    return parts.length ? 'Mapped: ' + parts.join(', ') + '.' : '';
+  }
+
+  function fieldToKey(f) {
+    return { hsn: 'hsn_sc', desc: 'desc', uqc: 'uqc', qty: 'qty', rate: 'rt', taxable: 'txval', igst: 'iamt', cgst: 'camt', sgst: 'samt', cess: 'csamt' }[f] || f;
+  }
+
+  function setImportMessage(kind, message) {
+    var el = $('#importMessage');
+    if (!el) return;
+    el.className = 'import-message ' + kind;
+    el.innerHTML = (kind === 'err' ? icon('alert') : icon('check')) + '<span>' + esc(message) + '</span>';
+  }
+
+  function clearImportMessage() {
+    var el = $('#importMessage');
+    if (el) { el.className = 'import-message hidden'; el.innerHTML = ''; }
+  }
+
+  // Drag and drop on the import box
+  function bindDrop() {
+    var box = $('#importDrop');
+    if (!box) return;
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      box.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); box.classList.add('is-over'); });
+    });
+    ['dragleave', 'dragend'].forEach(function (ev) {
+      box.addEventListener(ev, function (e) { e.preventDefault(); if (!box.contains(e.relatedTarget)) box.classList.remove('is-over'); });
+    });
+    box.addEventListener('drop', function (e) {
+      e.preventDefault(); e.stopPropagation(); box.classList.remove('is-over');
+      var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!file) return;
+      file.arrayBuffer().then(function (buf) { handleFileBuffer(buf, file.name, importKind(file.name)); });
+    });
+    window.addEventListener('dragover', function (e) { e.preventDefault(); });
+    window.addEventListener('drop', function (e) { e.preventDefault(); });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toolbar actions
+  // ---------------------------------------------------------------------------
+
+  function combine() {
+    var rows = currentRows();
+    pushUndo('combine');
+    var out = H.combineRows(rows);
+    if (!out.removed) { state.undo.pop(); updateUndoButton(); toast('Nothing to combine: each code, UQC and rate is already one line'); return; }
+    setRows(out.rows);
+    commit('Combined ' + (out.removed + 1) + ' groups into ' + out.rows.length + ' lines');
+  }
+
+  function sortRows() {
+    pushUndo('sort');
+    var rows = currentRows().slice().sort(function (a, b) {
+      var ka = String(a.hsn_sc || ''), kb = String(b.hsn_sc || '');
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      if (H.normalizeUqc(a.uqc) !== H.normalizeUqc(b.uqc)) return H.normalizeUqc(a.uqc) < H.normalizeUqc(b.uqc) ? -1 : 1;
+      return H.cleanRate(a.rt) - H.cleanRate(b.rt);
+    });
+    setRows(rows);
+    commit('Sorted by HSN, UQC and rate');
+  }
+
+  function download(name, text, mime) {
+    var blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
+  }
+
+  function downloadJson() {
+    if (!currentRows().length) { toast('No rows to download'); return; }
+    var v = H.validate(currentRows(), validateOptions());
+    var payload = H.exportJson(currentRows());
+    download('GSTR9_' + state.table.toUpperCase() + '_HSN.json', JSON.stringify(payload, null, 2) + '\n', 'application/json');
+    toast('Downloaded ' + payload.length + ' rows' + (v.errorRows ? ' — ' + v.errorRows + ' still need fixing' : ''));
+  }
+
+  // The whole annual-return document, both tables under the offline
+  // utility's keys, so it can be pasted back into GSTR-9.
+  function downloadDocument() {
+    var any = state.outward.length || state.inward.length;
+    if (!any) { toast('No rows to download'); return; }
+    var doc = H.exportDocument({ outward: state.outward, inward: state.inward }, {
+      gstin: (($('#docGstin') || {}).value || '').trim().toUpperCase(),
+      fp: (($('#docFy') || {}).value || '').trim()
+    });
+    download('GSTR9_HSN_' + (doc.gstin || 'NA') + '_' + (doc.fp || 'FY') + '.json', JSON.stringify(doc, null, 2) + '\n', 'application/json');
+    toast('Downloaded the GSTR-9 HSN document');
+  }
+
+  function downloadCsv() {
+    if (!currentRows().length) { toast('No rows to download'); return; }
+    download('GSTR9_' + state.table.toUpperCase() + '_HSN.csv', H.exportCsv(currentRows()), 'text/csv;charset=utf-8');
+    toast('Downloaded the table as CSV');
+  }
+
+  function copyTable() {
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to copy'); return; }
+    var lines = [['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'].join('\t')];
+    rows.forEach(function (r) {
+      lines.push([r.hsn_sc, r.desc || '', H.normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].join('\t'));
+    });
+    var text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('Copied — paste straight into Excel'); }, function () { legacyCopy(text); });
+    } else legacyCopy(text);
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('Copied — paste straight into Excel'); } catch (e) { toast('Could not copy'); }
+    ta.remove();
+  }
+
+  function clearTable() {
+    if (!currentRows().length) return;
+    if (!window.confirm('Clear every row in this table? It can be undone.')) return;
+    pushUndo('clear');
+    setRows([]);
+    commit('Table cleared');
+  }
+
+  // ---------------------------------------------------------------------------
+  // The issue card: every finding of both tables in one list, click to jump.
+  // ---------------------------------------------------------------------------
+
+  function renderIssues() {
+    var el = $('#issueCard');
+    if (!el) return;
+    var opts = validateOptions();
+    var all = [];
+    [['outward', state.outward], ['inward', state.inward]].forEach(function (pair) {
+      var v = H.validate(pair[1], opts);
+      v.results.forEach(function (res) {
+        res.issues.forEach(function (issue) {
+          if (issue.quiet) return; // the same key, already listed once
+          all.push({ table: pair[0], rowId: res.id, code: res.row.hsn_sc || '(blank)', rate: res.row.rt, issue: issue });
+        });
+      });
+    });
+    if (!all.length) {
+      el.innerHTML = '<div class="issue-empty">' + icon('check') + '<div><b>Nothing to fix.</b><span>Every row matches the HSN/SAC and UQC masters, its rate, and the one-line-per-key rule.</span></div></div>';
+      return;
+    }
+    var errors = all.filter(function (a) { return a.issue.severity === 'error'; });
+    var warns = all.filter(function (a) { return a.issue.severity !== 'error'; });
+    el.innerHTML =
+      '<div class="issue-groups">' +
+        (errors.length ? '<div class="issue-group"><div class="issue-group-head">' + icon('alert') + '<b>' + errors.length + ' ' + plural(errors.length, 'error') + '</b><span>the portal would refuse these</span></div>' +
+          errors.map(issueRow).join('') + '</div>' : '') +
+        (warns.length ? '<div class="issue-group warn"><div class="issue-group-head">' + icon('info') + '<b>' + warns.length + ' to check</b><span>not refusals, worth a glance</span></div>' +
+          warns.map(issueRow).join('') + '</div>' : '') +
+      '</div>';
+  }
+
+  function issueRow(a) {
+    return '<button class="issue-jump" data-action="jump-issue" data-table="' + attr(a.table) + '" data-id="' + attr(a.rowId) + '" data-field="' + attr(a.issue.field) + '">' +
+      '<span class="mono">' + esc(a.code) + '</span>' +
+      '<span class="issue-jump-rate">' + esc(a.rate) + '%</span>' +
+      '<span class="issue-jump-text">' + esc(a.issue.message) + '</span>' +
+      '<span class="faint">' + (a.table === 'outward' ? 'Table 17' : 'Table 18') + '</span>' +
+      '</button>';
+  }
+
+  function jumpToIssue(table, id, field) {
+    state.table = table;
+    state.filter = '';
+    var f = $('#filterInput'); if (f) f.value = '';
+    renderTableChrome();
+    commit();
+    var el = document.querySelector('[data-ident="' + id + '"][data-hsn-field="' + (field || 'hsn_sc') + '"]');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus({ preventScroll: true });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Demo: a handful of rows that carry the problems the portal reports on a
+  // real annual return, so the checks can be seen working.
+  // ---------------------------------------------------------------------------
+
+  function loadDemo() {
+    if (state.outward.length || state.inward.length) {
+      if (!window.confirm('Replace the current rows with the demo set?')) return;
+    }
+    pushUndo('load demo');
+    state.outward = H.withIds([
+      // two lines on the same key: a duplicate the portal refuses
+      H.normalizeRow({ hsn_sc: '84713010', desc: 'Portable computers', uqc: 'NOS', qty: 12, rt: 18, txval: 600000, iamt: 108000 }),
+      H.normalizeRow({ hsn_sc: '84713010', desc: 'Portable computers', uqc: 'NOS', qty: 5, rt: 18, txval: 1000, iamt: 180 }),
+      // a service wrongly given a goods UQC
+      H.normalizeRow({ hsn_sc: '998314', desc: 'IT design services', uqc: 'OTH', qty: 0, rt: 18, txval: 100000, camt: 9000, samt: 9000 }),
+      // an HSN the master has never had
+      H.normalizeRow({ hsn_sc: '123456', desc: 'Made-up code', uqc: 'NOS', qty: 1, rt: 18, txval: 500, iamt: 90 }),
+      // a rate that does not produce its own tax
+      H.normalizeRow({ hsn_sc: '0401', desc: 'Milk and cream', uqc: 'KGS', qty: 10, rt: 5, txval: 2000, iamt: 200 }),
+      // a clean row
+      H.normalizeRow({ hsn_sc: '7308', desc: 'Structures of iron or steel', uqc: 'KGS', qty: 340, rt: 18, txval: 125000, iamt: 22500 })
+    ], 1);
+    state.inward = [];
+    state.turnoverKnown = true;
+    state.turnover = 60000000;
+    state.above5Cr = false;
+    syncTurnoverControls();
+    commit('Demo loaded — six rows, six problems to look at');
+  }
+
+  function syncTurnoverControls() {
+    var k = $('#turnoverKnown'), v = $('#turnoverValue'), a = $('#above5Cr');
+    if (k) k.checked = state.turnoverKnown;
+    if (v) { v.value = state.turnover || ''; v.disabled = !state.turnoverKnown || state.above5Cr; }
+    if (a) a.checked = state.above5Cr;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bind
+  // ---------------------------------------------------------------------------
+
+  function bindEvents() {
+    document.addEventListener('input', function (e) {
+      var t = e.target;
+      var field = t.getAttribute && t.getAttribute('data-hsn-field');
+      if (!field) return;
+      var id = t.getAttribute('data-ident');
+      var row = currentRows().filter(function (r) { return r.id === id; })[0];
+      if (!row) return;
+      // Keep the value as typed (cleaning happens on change, so a half-typed
+      // "84" or "1,25" is not rewritten under the caret). Totals follow live;
+      // the badge and the issue line follow on change.
+      row[field] = t.value;
+      save();
+      renderSummary();
+      renderStatus();
+      markRowLive(id);
+    });
+
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      var field = t.getAttribute && t.getAttribute('data-hsn-field');
+      if (field) {
+        var id = t.getAttribute('data-ident');
+        var patch = {};
+        patch[field] = t.value;
+        setRows(H.updateRow(currentRows(), id, patch));
+        commit();
+        return;
+      }
+      if (t.id === 'turnoverKnown') { state.turnoverKnown = t.checked; if (!state.turnoverKnown) state.above5Cr = false; commit(); syncTurnoverControls(); }
+      else if (t.id === 'turnoverValue') { var n = Number(t.value); state.turnover = isFinite(n) && n > 0 ? n : null; commit(); }
+      else if (t.id === 'above5Cr') { state.above5Cr = t.checked; commit(); syncTurnoverControls(); }
+      else if (t.id === 'importSheet') {
+        var input = $('#importFile');
+        if (input && input.files && input.files.length) importFile();
+      }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (t.getAttribute && t.getAttribute('data-hsn-field')) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          var field = t.getAttribute('data-hsn-field');
+          var id = t.getAttribute('data-ident');
+          var rowsList = currentRows();
+          var idx = rowsList.map(function (r) { return r.id; }).indexOf(id);
+          var next = rowsList[idx + 1];
+          if (next) { var el = document.querySelector('[data-ident="' + next.id + '"][data-hsn-field="' + field + '"]'); if (el) { el.focus(); el.select && el.select(); } }
+          else { toast('Last row — press Add row to continue'); }
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !$(document.activeElement, 'input, textarea, select')) { e.preventDefault(); undo(); }
+    });
+
+    document.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-action]');
+      if (!el) return;
+      var action = el.getAttribute('data-action');
+      var id = el.getAttribute('data-id');
+      if (action === 'tab') {
+        state.table = el.getAttribute('data-table');
+        state.filter = '';
+        renderTableChrome();
+        commit();
+      } else if (action === 'add-row') {
+        pushUndo('add row');
+        var rows = H.addRow(currentRows());
+        setRows(rows);
+        commit('Row added — type the HSN code or paste a block');
+        var last = rows[rows.length - 1];
+        var el2 = document.querySelector('[data-ident="' + last.id + '"][data-hsn-field="hsn_sc"]');
+        if (el2) el2.focus();
+      } else if (action === 'delete-row') {
+        pushUndo('delete row');
+        setRows(H.removeRow(currentRows(), id));
+        commit('Row deleted');
+      } else if (action === 'dup-row') {
+        pushUndo('duplicate row');
+        setRows(H.duplicateRow(currentRows(), id));
+        commit('Row duplicated');
+      } else if (action === 'split-row') {
+        pushUndo('split row');
+        setRows(H.splitRow(currentRows(), id));
+        commit('Row split — correct the second line');
+      } else if (action === 'move-up') {
+        pushUndo('move row');
+        setRows(H.moveRow(currentRows(), id, -1));
+        commit();
+      } else if (action === 'move-down') {
+        pushUndo('move row');
+        setRows(H.moveRow(currentRows(), id, 1));
+        commit();
+      } else if (action === 'row-issues') {
+        var line = document.querySelector('tr[data-for="' + id + '"]');
+        if (line) line.classList.toggle('is-open');
+      } else if (action === 'combine') {
+        combine();
+      } else if (action === 'sort') {
+        sortRows();
+      } else if (action === 'undo') {
+        undo();
+      } else if (action === 'clear-table') {
+        clearTable();
+      } else if (action === 'jump-issue') {
+        jumpToIssue(el.getAttribute('data-table'), el.getAttribute('data-id'), el.getAttribute('data-field'));
+      } else if (action === 'download-json') {
+        downloadJson();
+      } else if (action === 'download-doc') {
+        downloadDocument();
+      } else if (action === 'load-demo') {
+        loadDemo();
+      } else if (action === 'download-csv') {
+        downloadCsv();
+      } else if (action === 'copy-table') {
+        copyTable();
+      } else if (action === 'import-paste') {
+        importPaste();
+      } else if (action === 'import-file') {
+        var fi = $('#importFile');
+        if (fi) fi.click();
+      } else if (action === 'clear-import') {
+        if ($('#importText')) $('#importText').value = '';
+        clearImportMessage();
+      } else if (action === 'clear-filter') {
+        state.filter = '';
+        var f = $('#filterInput'); if (f) f.value = '';
+        renderGrid();
+      }
+    });
+
+    document.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (!t.getAttribute || t.getAttribute('data-hsn-field') !== 'hsn_sc') return;
+      // Offer the longer codes under what has been typed. The master has no
+      // descriptions in the tool, so the option label is the code and its
+      // kind; keeping it short is also what makes it usable.
+      var list = $('#hsnList');
+      if (!list) return;
+      var found = Masters.searchCodes(t.value, 14);
+      list.innerHTML = found.map(function (c) {
+        return '<option value="' + attr(c.code) + '">' + esc(c.type === 'services' ? 'SAC' : 'HSN') + '</option>';
+      }).join('');
+    });
+
+    var fi = $('#importFile');
+    if (fi) fi.addEventListener('change', importFile);
+
+    var filter = $('#filterInput');
+    if (filter) filter.addEventListener('input', function () { state.filter = filter.value; renderGrid(); renderStatus(); });
+
+    window.addEventListener('beforeunload', save);
+  }
+
+  function markRowLive(id) {
+    var tr = document.querySelector('tr[data-row="' + id + '"]');
+    if (tr) tr.classList.add('row-live');
+    clearTimeout(markRowLive._t);
+    markRowLive._t = setTimeout(function () {
+      $$('tr.row-live').forEach(function (x) { x.classList.remove('row-live'); });
+      // Typing gets a light pass: the portal badge on the row follows what was
+      // typed without a full render, so the caret never jumps. The full pass
+      // (row classes, issue lines, totals) runs on change / Enter.
+      var v = H.validate(currentRows(), validateOptions());
+      var res = v.byId[id];
+      var cell = tr && tr.querySelector('.col-issue');
+      if (res && cell) {
+        if (res.severity === 'error') cell.innerHTML = '<span class="status warn issue-chip" title="' + attr(res.issues.map(function (i) { return i.message; }).join(' ')) + '">' + icon('alert') + res.issues.filter(function (i) { return i.severity === 'error'; }).length + '</span>';
+        else if (res.severity === 'warning') cell.innerHTML = '<span class="status info issue-chip" title="' + attr(res.issues.map(function (i) { return i.message; }).join(' ')) + '">' + icon('info') + 'check</span>';
+        else cell.innerHTML = '<span class="status ok issue-chip is-ok">' + icon('check') + 'ok</span>';
+      }
+    }, 900);
+  }
+
+  function renderTableChrome() {
+    $$('.hsn-tab').forEach(function (b) {
+      b.setAttribute('aria-selected', b.getAttribute('data-table') === state.table ? 'true' : 'false');
+    });
+    var help = $('#tableHelp');
+    if (help) help.textContent = H.TABLES[state.table].help;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Start
+  // ---------------------------------------------------------------------------
+
+  function initTheme() {
+    var stored = null;
+    try { stored = localStorage.getItem('gst-theme'); } catch (e) { /* ignore */ }
+    var dark = stored ? stored === 'dark' : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    applyTheme(dark);
+    var btn = $('#themeToggle');
+    if (btn) btn.addEventListener('click', function () {
+      var nowDark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      applyTheme(nowDark);
+      try { localStorage.setItem('gst-theme', nowDark ? 'dark' : 'light'); } catch (e) { /* ignore */ }
+    });
+  }
+
+  function applyTheme(dark) {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    var btn = $('#themeToggle');
+    if (btn) {
+      btn.innerHTML = dark
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>';
+    }
+  }
+
+  function init() {
+    initTheme();
+    var list = $('#uqcList');
+    if (list) {
+      list.innerHTML = Masters.UQC.map(function (u) { return '<option value="' + attr(u.code) + '">' + esc(u.desc) + '</option>'; }).join('');
+    }
+    load();
+    bindDrop();
+    bindEvents();
+    renderTableChrome();
+    syncTurnoverControls();
+    commit();
+    var v = $('#footerVersion');
+    if (v) v.textContent = 'HSN v' + H.version + ' · ' + Masters.codeCount.toLocaleString('en-IN') + ' codes';
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

@@ -26,6 +26,7 @@
       <nav class="header-nav" aria-label="Sections">
         <a href="#how">How it works</a>
         <a href="#schema">Schema</a>
+        <a href="gstr9-hsn.html">GSTR-9 HSN</a>
         <a href="#faq">FAQ</a>
         <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="themeIcon">
@@ -68,18 +69,18 @@
     </section>
 
     <section class="upload-shell container" id="upload-section">
-      <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Drop GSTR-1 JSON files here or browse">
+      <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Drop GSTR-1 JSON, CSV or Excel files here or browse">
         <div class="drop-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
           </svg>
         </div>
-        <div class="drop-title">Drop your GSTR-1 JSON files here, or <span>browse</span></div>
-        <div class="drop-hint">One to fifty files &middot; up to 60 MB total &middot; everything stays on this device</div>
+        <div class="drop-title">Drop your GSTR-1 JSON, CSV or Excel files here, or <span>browse</span></div>
+        <div class="drop-hint">JSON merges as-is; a spreadsheet is read into GSTR-1 tables first &middot; up to 60 MB total &middot; everything stays on this device</div>
         <div class="dropzone-actions">
           <button class="btn btn-primary" type="button" id="chooseFiles">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/></svg>
-            Choose JSON files
+            Choose JSON / Excel / CSV
           </button>
           <button class="btn btn-secondary" type="button" id="loadDemo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></svg>
@@ -99,7 +100,7 @@
           <span class="chip"><span class="dot"></span>DOC</span>
         </div>
       </div>
-      <input type="file" id="fileInput" accept=".json,application/json" multiple hidden>
+      <input type="file" id="fileInput" accept=".json,.csv,.tsv,.xlsx,.xlsm,application/json,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
       <div id="uploadError" class="hidden" role="alert" style="margin-top:12px"></div>
     </section>
 
@@ -220,8 +221,12 @@
           <p>They are listed in the fidelity report. By default they are removed from the download so the file stays conformant; turn off "Strip non-schema fields" to keep them in a full-fidelity copy.</p>
         </details>
         <details class="faq-item">
+          <summary>Can I merge an Excel or CSV export with a JSON file? <span class="plus">+</span></summary>
+          <p>Yes. Drop the .xlsx, .csv or .tsv beside the JSON. The sheet is first read into the GSTR-1 sections its header describes — recipient GSTIN and invoice number make it B2B, HSN and a rate make it the HSN summary, and so on — and then merged like any JSON file. Headers are matched loosely ("Taxable Value (₹)", "TXVAL", "UOM" all work), and each file card tells you which tables it became and what could not be read. Old .xls files must be saved as .xlsx or .csv first.</p>
+        </details>
+        <details class="faq-item">
           <summary>Are ZIP files from the portal supported? <span class="plus">+</span></summary>
-          <p>Unzip the portal download first and drop the JSON file inside. This tool accepts JSON files only, so the merge stays predictable.</p>
+          <p>Unzip the portal download first and drop the JSON file inside — or the .xlsx / .csv a bookkeeping package exports. Either is merged the same way, and the report says what each file contributed.</p>
         </details>
       </div>
     </section>
@@ -237,6 +242,7 @@
       <div class="footer-links">
         <a href="#schema">Schema</a>
         <a href="#faq">FAQ</a>
+        <a href="gstr9-hsn.html">GSTR-9 HSN</a>
         <a href="CHANGELOG.md">Changelog</a>
         <span class="footer-version" id="footerVersion"></span>
         <a href="schema/gstr1.schema.json" download>Download schema</a>
@@ -249,6 +255,9 @@
 
   <script src="js/gstr1-schema.js"></script>
   <script src="js/gstr1-core.js"></script>
+  <script src="js/gst-columns.js"></script>
+  <script src="js/gst-xlsx.js"></script>
+  <script src="js/gstr1-spreadsheet.js"></script>
   <script src="js/demo.js"></script>
   <script src="js/app.js"></script>
 </body>

@@ -4,7 +4,7 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![GitHub Pages](https://img.shields.io/badge/live-GitHub%20Pages-brightgreen.svg)](https://test2a.github.io/gst-tools/)
-[![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen.svg)](tests/merge.test.js)
+[![Tests](https://img.shields.io/badge/tests-151%20passing-brightgreen.svg)](tests/hsn.test.js)
 
 **Live tool:** https://test2a.github.io/gst-tools/
 
@@ -12,9 +12,10 @@
 
 | # | Tool | What it does | Open |
 | --- | --- | --- | --- |
-| 01 | **GSTR-1 Merger** | Merge multiple GSTR-1 JSON files into one schema-valid return, with section-wise reconciliation, HSN / document / ledger checks and inline fixes. | [Launch](https://test2a.github.io/gst-tools/) |
+| 01 | **GSTR-1 Merger** | Merge GSTR-1 JSON **and Excel / CSV exports** into one schema-valid return, with section-wise reconciliation, HSN / document / ledger checks and inline fixes. | [Launch](https://test2a.github.io/gst-tools/) |
+| 02 | **GSTR-9 HSN Summary** | Build the annual HSN summary (Table 17 / 18) from JSON, CSV, Excel or a paste, matched against the real HSN/SAC and UQC masters and re-costed at each row's rate. | [Launch](https://test2a.github.io/gst-tools/gstr9-hsn.html) |
 
-More tools will be added here. Each tool is a self-contained, client-side page.
+Each tool is a self-contained, client-side page. They share the HSN rate arithmetic (`js/gstr1-core.js`) and the HSN / UQC masters (`js/masters.js`), so the monthly and annual tools agree to the paisa.
 
 ---
 
@@ -70,6 +71,38 @@ Identity keys are the document/summary keys used by the GST return, not the posi
 **What is added:** only quantities — taxable value, tax heads, cess and quantity. Fields that identify a bucket (rate, place of supply, supply type, HSN/SAC, UQC, period) are never added, because adding them would move the row to a different bucket.
 
 **Why summaries add and documents do not:** an invoice is a document — the same invoice number in two files is the same invoice, so it must be completed, never doubled. A B2CS or HSN row is an aggregate key — two files can carry different supplies that land on the same POS + rate, so the values must add up. Exact duplicates are collapsed in both cases.
+
+---
+
+## Merging Excel and CSV files
+
+The merger reads `.json` as before, and now also `.xlsx`, `.xlsm`, `.csv` and `.tsv`. A spreadsheet is **not** merged cell-by-cell: it is first read into the GSTR-1 sections it describes, then merged exactly like a JSON file. The section is taken from the sheet's own header row, not from its file name.
+
+| Header in the sheet | Read as |
+| --- | --- |
+| recipient GSTIN + invoice number (+ place of supply) | **B2B** — rows grouped by recipient, lines summed per invoice and rate |
+| invoice number + place of supply, no GSTIN | **B2CL** |
+| export type + invoice number | **Exports** |
+| note number + recipient GSTIN | **CDNR** (grouped by recipient) |
+| note number, no GSTIN | **CDNUR** |
+| rate + taxable value, with a place of supply | **B2CS** |
+| HSN/SAC + rate + taxable value | **HSN** (a `B2B` column chooses the B2B / B2C split) |
+| From / To + document type | **Documents issued** (Table 13) |
+| advance amount + place of supply | **Advances** (Table 11A) |
+| nil / exempt / non-GST columns | **Nil / exempt** (Table 8) |
+| GSTIN / Period / Version (a `Meta` sheet or a top block) | the return identity |
+
+Details:
+
+- **Headers are matched through a vocabulary**, not exact strings: "Taxable Value (₹)", "TXVAL" and "Taxable" are the same column; "GSTIN/UIN of Recipient", "Party GSTIN" and "GSTIN" are the same column.
+- **Amounts and rates are cleaned**: "1,00,000.00", "₹18,000" and "18%" become numbers.
+- **Dates** are read from Excel dates, `DD-MM-YYYY`, `D/M/YYYY` or `YYYY-MM-DD` and written as `DD-MM-YYYY`. A slash date that could be either convention is read day-first (the Indian convention) and counted in the file card.
+- **Places of supply** accept a code (`29`, `7`), a padded number or a state name ("Karnataka").
+- **Nothing is invented.** A sheet whose header names no section is reported as "Not read" on its file card; a line without a document number or a rate is skipped and counted.
+- A workbook with **one sheet per branch or client** is not split automatically — the merger's own rule still applies, so a sheet carrying a different GSTIN from the JSON files stops the merge until you choose the identity.
+- An invoice with no value column takes the sum of its lines (taxable + tax), rather than a silent zero.
+
+The engine for this is `js/gstr1-spreadsheet.js`; the one table reader it shares with the GSTR-9 tool is `js/gst-xlsx.js` (a real XLSX reader: ZIP, shared strings, dates, formulas' cached values, multiple sheets — no dependencies).
 
 ---
 
@@ -166,22 +199,69 @@ If a field is not in the schema, it is removed from the default download so the 
 
 ---
 
+## GSTR-9 HSN Summary
+
+`gstr9-hsn.html` builds the annual HSN summary — **Table 17 (outward)** and **Table 18 (inward)** of GSTR-9 / GSTR-9C — and checks it against the same masters the portal uses.
+
+**Bringing rows in.** One import box takes all of these:
+
+- a block **pasted straight from Excel** (tab-separated, header row included);
+- **JSON** — a bare array of HSN rows, or a GSTR-9-shaped file (`hsn_outward`, `hsn: { data: … }`, the 9C variants);
+- **CSV / TSV**;
+- an **Excel workbook** (`.xlsx` / `.xlsm`), any sheet — a multi-sheet workbook gets a sheet picker.
+
+The header row is matched through the alias vocabulary ("Taxable Value (₹)", "TXVAL", "UOM", "SGST/UTGST" …); a column it does not know is listed as ignored, never guessed into a tax head. Anything above the header (a title block) is skipped, and a `Total` line is not imported as a row.
+
+**Checking every row, like the portal:**
+
+| Check | Rule |
+| --- | --- |
+| HSN / SAC code | must exist in the GSTN master (`js/masters.js`, 22,468 codes — every chapter, heading and tariff item, plus the service codes). An unknown code is flagged, with the longer codes that do exist under it. |
+| Digits | above ₹5 crore of turnover a 6-digit code, above ₹1.5 crore a 4-digit one (enter the turnover, or tick *Above ₹5 Cr*). |
+| UQC | must be one of the 46 accepted codes (`NA` … `OTH`). Spreadsheet words like `kg`, `pcs`, `Pkt`, `N/A` fold onto the portal code. |
+| Service / goods | a service code (`99…`) must use `NA`, a good cannot. |
+| Rate | the row is re-costed at its own rate — IGST against taxable × rate, CGST and SGST against half of it, with the mixed inter/intra split and the paise tolerance of the merger's HSN check. |
+| One line per key | the portal holds one row per HSN + UQC + rate. A second row on the same key is a save-time error here too; **Combine repeats** fixes it in one click, adding quantity and every tax head. |
+
+**Editing.** Every cell is editable; a row can be added, duplicated, split into two (one code or rate per row), moved, or deleted. Every action is undoable. Totals (taxable, each head, tax, value) update live. An **Issues** card lists every finding across both tables and jumps to the row and field when clicked.
+
+**Taking it out.** Download a single table as JSON in the portal shape, the whole document (both tables under the offline utility's keys, with GSTIN and FY), a CSV for the worksheet, or copy a tab-separated block straight back into Excel.
+
+The tables are kept in the browser's local storage, so a reload does not lose work; clearing site data clears them. Nothing leaves the device.
+
+`node tools/make-masters.js --in <file.json>` refreshes the HSN/SAC master from the portal's own `HSN_SAC.xlsx` (converted to JSON rows `{ code, desc, type }`), and `node tools/make-masters.js` re-normalises the copy in the file.
+
+---
+
 ## Project structure
 
 ```
-index.html                 UI shell
-css/app.css                design system, light/dark, responsive
-js/gstr1-schema.js         schema + section registry (source of truth)
-js/gstr1-core.js           normalise → validate → analyse → merge → report
-js/app.js                  UI controller
-js/demo.js                 generated demo fragments
-schema/gstr1.schema.json   generated schema (downloadable)
-samples/*.json             three overlapping fragments
-tests/merge.test.js        merge engine tests (Node, no dependencies)
-tests/checks.test.js       checks, edits and duplicate tests (Node)
-CHANGELOG.md               version history
-tools/make-samples.js      regenerates samples + demo
-serve.py                   tiny static server
+index.html                      GSTR-1 Merger UI shell
+gstr9-hsn.html                  GSTR-9 HSN Summary UI shell
+css/app.css                     design system, light/dark, responsive
+css/hsn.css                     GSTR-9 HSN page specifics (on the same tokens)
+js/gstr1-schema.js              schema + section registry (source of truth)
+js/gstr1-core.js                normalise → validate → analyse → merge → report
+js/app.js                       GSTR-1 Merger UI controller
+js/demo.js                      generated demo fragments
+js/masters.js                   HSN/SAC + UQC masters (generated index)
+js/gst-columns.js               spreadsheet header ↔ field vocabulary
+js/gst-xlsx.js                  XLSX/CSV table reader (ZIP, no dependencies)
+js/gstr1-spreadsheet.js         spreadsheet → GSTR-1 document
+js/gstr9-hsn.js                 GSTR-9 HSN engine (import, checks, edits)
+js/gstr9-hsn-app.js             GSTR-9 HSN UI controller
+schema/gstr1.schema.json        generated schema (downloadable)
+samples/*.json                  three overlapping fragments
+samples/gstr9-hsn-demo.xlsx     the GSTR-9 demo rows as a real workbook
+tests/merge.test.js             merge engine tests (Node, no dependencies)
+tests/checks.test.js            checks, edits and duplicate tests (Node)
+tests/hsn.test.js               GSTR-9 HSN: masters, checks, import, edits, export
+tests/spreadsheet.test.js       spreadsheet → GSTR-1, through the real engine
+tests/helpers/xlsx-fixture.js   tiny XLSX writer used by the tests
+CHANGELOG.md                    version history
+tools/make-samples.js           regenerates samples + demo
+tools/make-masters.js           regenerates the HSN/SAC index in masters.js
+serve.py                        tiny static server
 ```
 
 The core is a UMD module, so the same code runs in the browser and under Node.
@@ -205,9 +285,11 @@ Exit code is `0` only when every input and the merged output are schema-valid. A
 ## Tests
 
 ```bash
-npm test                 # merge + checks suites
+npm test                    # all four suites
 node tests/merge.test.js
 node tests/checks.test.js
+node tests/hsn.test.js
+node tests/spreadsheet.test.js
 ```
 
 The suite covers:
@@ -237,13 +319,25 @@ The suite covers:
 - identity overrides recorded in the report;
 - summary values equal to the running total still being added;
 - the tax rate and other identity fields never being summed;
-- totals being identical whatever order the files arrive in.
+- totals being identical whatever order the files arrive in;
+- HSN/SAC and UQC masters: goods, services, unknown codes, aliases;
+- the GSTR-9 rate arithmetic agreeing with the merger's, row for row;
+- GSTR-9 import from CSV, TSV, JSON (bare array and GSTR-9 shaped) and a real XLSX file;
+- the portal's one-line-per-key rule, and Combine adding quantity and tax;
+- GSTR-9 edits (update, add, duplicate, split, move, remove) and undo;
+- the upload row having no internal id, and CSV export round-tripping;
+- a spreadsheet becoming a schema-valid GSTR-1 document, then merging through the engine;
+- Excel dates, state names as places of supply, `₹`-and-comma amounts, `18%` rates;
+- section classification (B2B, B2CL, CDNR, CDNUR, exports, HSN, advances, documents, nil);
+- sheets that cannot be read being reported, not guessed;
+- a document with no value column taking its lines' value.
 
 ---
 
 ## Limitations
 
-- **JSON only.** ZIP downloads from the portal must be unzipped first; Excel conversion is out of scope.
+- **Portal `.zip` downloads must be unzipped first.** The JSON inside (or a `.xlsx`, `.csv`) can then be dropped in. `.xls` (the old binary format) is not read: save it as `.xlsx` or `.csv`.
+- **A spreadsheet is read as GSTR-1 tables, not as a free-form sheet.** The header row has to name the columns (invoice number, GST rate, taxable value, …); a sheet that does not is reported as unread instead of being guessed at. Amendment tables (B2BA, B2CLA, CDNRA …) are not recognised from a header without an "original invoice number" column.
 - **Invoice-number uniqueness is not guessed.** If two branches both use `INV-001`, both documents are kept and the output is flagged, because silently renumbering an invoice would break the invoice series. Renumber at the source.
 - **Summary summing is a policy, not a truth.** The default treats same-key summary rows as separate supplies. If you are merging duplicate copies instead, choose “Keep first”.
 - **No net liability calculation.** The totals are gross section totals. Credit notes and amendments are not netted into a single payable figure; GSTN computes the effect against the original return.

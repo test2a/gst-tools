@@ -359,8 +359,8 @@
     var total = state.files.reduce(function (n, f) { return n + (f.size || 0); }, 0);
 
     incoming.forEach(function (f) {
-      if (!/\.json$/i.test(f.name)) {
-        rejected.push(f.name + ' is not a .json file. Unzip portal downloads first.');
+      if (!/\.(json|csv|tsv|xlsx|xlsm)$/i.test(f.name)) {
+        rejected.push(f.name + ' is not a .json, .csv or .xlsx file. Unzip portal downloads first.');
         return;
       }
       if (f.size > 25 * 1024 * 1024) {
@@ -398,38 +398,21 @@
     renderAll();
 
     Promise.all(accepted.map(function (file) {
-      return new Promise(function (resolve) {
-        var reader = new FileReader();
-        reader.onload = function () { resolve({ file: file, text: String(reader.result || '') }); };
-        reader.onerror = function () { resolve({ file: file, error: 'The browser could not read this file.' }); };
-        reader.readAsText(file);
-      });
+      return readOneFile(file);
     })).then(function (results) {
       var parseErrors = 0;
       results.forEach(function (item) {
         var file = item.file;
-        var json = null;
-        var error = item.error || null;
-        var text = item.text || '';
-        if (!error) {
-          try {
-            json = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
-            if (json && typeof json === 'object' && !Array.isArray(json)) {
-              if (json.gstr1 && typeof json.gstr1 === 'object' && json.gstr1.gstin) json = json.gstr1;
-              else if (json.data && typeof json.data === 'object' && json.data.gstin) json = json.data;
-            }
-          } catch (e) {
-            error = 'Invalid JSON: ' + e.message;
-          }
-        }
-        if (error) parseErrors++;
+        if (item.error) parseErrors++;
         state.files.push({
           id: uid(),
           name: file.name,
           size: file.size,
-          json: error ? null : json,
-          text: text,
-          error: error,
+          json: item.error ? null : item.json,
+          text: item.text || '',
+          error: item.error || null,
+          kind: item.kind || 'json',
+          conversion: item.conversion || null,
           isDemo: false
         });
       });
@@ -445,6 +428,72 @@
       if (state.result) focusWorkspace();
       if (parseErrors) toast(parseErrors + ' ' + plural(parseErrors, 'file') + ' could not be parsed');
       else if (results.length === 1) toast('Added ' + results[0].file.name);
+    });
+  }
+
+  // One file -> { file, json, text, kind, conversion, error }. JSON is read
+  // directly; a spreadsheet goes through the one table reader (gst-xlsx.js)
+  // and the spreadsheet converter, so the merge sees the same document shape
+  // a JSON export would have had.
+  function readOneFile(file) {
+    return new Promise(function (resolve) {
+      if (/\.(csv|tsv)$/i.test(file.name)) {
+        var tr = new FileReader();
+        tr.onload = function () { resolve(asSpreadsheet(file, String(tr.result || ''), null)); };
+        tr.onerror = function () { resolve({ file: file, error: 'The browser could not read this file.' }); };
+        tr.readAsText(file);
+        return;
+      }
+      if (/\.(xlsx|xlsm)$/i.test(file.name)) {
+        var br = new FileReader();
+        br.onload = function () { resolve(asSpreadsheet(file, null, br.result)); };
+        br.onerror = function () { resolve({ file: file, error: 'The browser could not read this file.' }); };
+        br.readAsArrayBuffer(file);
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () { resolve(asJson(file, String(reader.result || ''))); };
+      reader.onerror = function () { resolve({ file: file, error: 'The browser could not read this file.' }); };
+      reader.readAsText(file);
+    });
+  }
+
+  function asJson(file, text) {
+    var json = null;
+    var error = null;
+    try {
+      json = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        if (json.gstr1 && typeof json.gstr1 === 'object' && json.gstr1.gstin) json = json.gstr1;
+        else if (json.data && typeof json.data === 'object' && json.data.gstin) json = json.data;
+      }
+    } catch (e) {
+      error = 'Invalid JSON: ' + e.message;
+    }
+    return { file: file, json: error ? null : json, text: text, kind: 'json', error: error };
+  }
+
+  function asSpreadsheet(file, text, buffer) {
+    var conv = window.GSTSpreadsheet;
+    if (!conv) return { file: file, error: 'The spreadsheet reader did not load.' };
+    var reading = text !== null ? Promise.resolve({ sheets: [{ name: file.name.replace(/\.[^.]+$/, ''), rows: window.GSTXlsx.parseCsvText(text) }] })
+      : window.GSTXlsx.read(buffer, file.name);
+    return reading.then(function (book) {
+      var out = conv.toDocument(book.sheets, {});
+      var sections = Object.keys(out.document).filter(function (k) { return k !== 'gstin' && k !== 'fp' && k !== 'version'; });
+      if (!sections.length) {
+        return { file: file, error: 'No GSTR-1 table was recognised in ' + file.name + '. The header row must name invoice / HSN / summary columns (for example "GSTIN", "Invoice Number", "GST Rate", "Taxable Value").' };
+      }
+      return {
+        file: file,
+        json: out.document,
+        text: JSON.stringify(out.document),
+        kind: 'spreadsheet',
+        conversion: out.report,
+        error: null
+      };
+    }, function (err) {
+      return { file: file, error: err.message || 'Could not read the spreadsheet.' };
     });
   }
 
@@ -833,10 +882,28 @@
       }).join('');
 
       var gstinOk = Core.gstinStatus(a.gstin).valid;
+      var conv = file.conversion;
+      var convNote = conv
+        ? '<div class="conversion-note">' + icon('table') +
+            '<div><b>Read as a spreadsheet.</b> ' +
+            (conv.sections && Object.keys(conv.sections).length
+              ? 'Tables found: ' + Object.keys(conv.sections).map(sectionLabel).join(', ') + '.'
+              : 'No tables found.') +
+            (conv.unclassified && conv.unclassified.length
+              ? ' Not read: ' + conv.unclassified.map(function (u) { return '“' + u.sheet + '”'; }).join(', ') + '.'
+              : '') +
+            (conv.skippedRows && conv.skippedRows.length
+              ? ' Skipped ' + conv.skippedRows.length + ' ' + plural(conv.skippedRows.length, 'line') + ' without a document number or rate.'
+              : '') +
+            (conv.ambiguousDates && conv.ambiguousDates.length
+              ? ' ' + conv.ambiguousDates.length + ' ' + plural(conv.ambiguousDates.length, 'date') + ' read day-first.'
+              : '') +
+            '</div></div>'
+        : '';
 
       return '<article class="file-card' + (a.errors ? ' is-invalid' : '') + '" data-file="' + file.id + '">' +
         '<div class="file-head">' +
-          '<div class="file-ico">' + icon('json') + '</div>' +
+          '<div class="file-ico">' + icon(file.kind === 'spreadsheet' ? 'table' : 'json') + '</div>' +
           '<div style="min-width:0;flex:1">' +
             '<div class="file-name" title="' + attr(file.name) + '">' + esc(file.name) + '</div>' +
             '<div class="file-meta">' +
@@ -851,6 +918,7 @@
         '<div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap">' + status +
           (gstinOk ? '' : statusPill('warn', 'GSTIN check')) +
         '</div>' +
+        convNote +
         '<div class="file-stats">' +
           '<div class="file-stat"><div class="k">Sections</div><div class="v">' + sectionKeys.length + '</div></div>' +
           '<div class="file-stat"><div class="k">Documents</div><div class="v">' + fileDocumentCount(a) + '</div></div>' +

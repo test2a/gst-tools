@@ -485,6 +485,35 @@
   // Toolbar actions
   // ---------------------------------------------------------------------------
 
+  // Rewrite every row's tax to the portal's figure (rate x taxable), capped
+  // per head by the ± input. Rows needing more than the cap are left and
+  // reported, so a real error is never silently smoothed over.
+  function fixRows() {
+    var cap = Number(($('#fixCap') || {}).value);
+    if (!isFinite(cap) || cap < 0) { toast('Enter a maximum adjustment first'); return; }
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to fix'); return; }
+    pushUndo('fix tax to rate ±' + cap);
+    var out = H.autoFix(rows, cap);
+    if (!out.fixed && !out.skipped.length) { state.undo.pop(); updateUndoButton(); toast('Every row already matches rate × taxable'); return; }
+    setRows(out.rows);
+    commit('');
+    var msg = 'Fixed ' + out.fixed + ' ' + plural(out.fixed, 'row') + ' (₹' + out.totalMoved.toFixed(2) + ' moved)';
+    if (out.skipped.length) msg += ' · ' + out.skipped.length + ' need more than ±' + cap;
+    toast(msg);
+  }
+
+  function flipNegatives() {
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to flip'); return; }
+    var probe = H.flipNegatives(rows);
+    if (!probe.flipped) { toast('No negative entries in this table'); return; }
+    if (!window.confirm('Turn ' + probe.flipped + ' ' + plural(probe.flipped, 'row') + ' with negative amounts positive?\n\nCredit notes and returns are normally negative, so check the totals afterwards. It can be undone.')) return;
+    pushUndo('flip negatives');
+    setRows(probe.rows);
+    commit('Flipped ' + probe.flipped + ' ' + plural(probe.flipped, 'row') + ' to positive');
+  }
+
   function combine() {
     var rows = currentRows();
     pushUndo('combine');
@@ -767,6 +796,10 @@
         if (line) line.classList.toggle('is-open');
       } else if (action === 'combine') {
         combine();
+      } else if (action === 'fix-rows') {
+        fixRows();
+      } else if (action === 'flip-negatives') {
+        flipNegatives();
       } else if (action === 'sort') {
         sortRows();
       } else if (action === 'undo') {

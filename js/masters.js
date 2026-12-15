@@ -2977,6 +2977,17 @@
     if (!v) return '';
     if (UQC_SET[v]) return v;
     if (UQC_ALIASES[v]) return UQC_ALIASES[v];
+    // Portals and ERPs export the unit as the code joined to its description
+    // — "BAG-BAGS", "SET-SETS", "MTR-METERS", "GMS-GRAMMES" (GSTN's own
+    // spelling), "NA-NA" for a service — and some write it title-cased, which
+    // upper-cases first. The code is what the portal validates, so a valid
+    // code before the separator wins and the description is ignored.
+    var joined = /^([A-Z]{2,3})\s*[-–_]\s*\S/.exec(v);
+    if (joined) {
+      var code = joined[1];
+      if (UQC_SET[code]) return code;
+      if (UQC_ALIASES[code]) return UQC_ALIASES[code];
+    }
     return v;
   }
 

@@ -11,3 +11,6 @@ dist/
 .DS_Store
 Thumbs.db
 *.log
+
+# Real taxpayer exports used for local checks; never commit
+/test.csv

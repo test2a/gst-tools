@@ -217,6 +217,133 @@
     return out;
   }
 
+  // ---------------------------------------------------------------------------
+  // Paise-exact auto-fix
+  //
+  // The portal computes tax to two decimals. A row from a book often drifts
+  // from that by a few paise (their invoice rounded each line, we carry the
+  // total), or by a deliberate small amount a user chose to round. This
+  // rewrites the tax heads of a row to the portal's figure, but only when the
+  // change on each head is within `maxAdjust` (default ₹1), so a real error is
+  // reported rather than papered over.
+  //
+  // The taxable value and the rate are never changed: they are facts of the
+  // supply. Only the tax heads move.
+  // ---------------------------------------------------------------------------
+  function expectedHeads(row) {
+    var txval = round2(numOr0(row.txval));
+    var rate = round2(cleanRate(row.rt));
+    var rc = rateCheck(row);
+    var out = { igst: 0, cgst: 0, sgst: 0, cess: round2(numOr0(row.csamt)), mode: rc.mode };
+    if (!(rate > 0)) return out;
+    if (rc.mode === 'mixed') {
+      out.igst = rc.expectIgst;
+      out.cgst = rc.expectCgst;
+      out.sgst = rc.expectSgst;
+      return out;
+    }
+    if (rc.mode === 'igst') {
+      out.igst = round2(txval * rate / 100);
+      return out;
+    }
+    // cgst_sgst and 'none' (a rated row) both split the tax in half.
+    var half = round2(txval * rate / 200);
+    out.cgst = half;
+    out.sgst = half;
+    if (rc.mode === 'none' && txval > 0 && rate > 0 && Math.abs(txval * rate / 100) > 0.01) {
+      // No tax at all on a rated row: treat as intra by default
+      out.igst = 0;
+    }
+    return out;
+  }
+
+  // Does fixing this row need a change beyond maxAdjust on any head?
+  function fixWouldExceed(row, maxAdjust) {
+    var want = expectedHeads(row);
+    var limit = Math.abs(Number(maxAdjust) || 0);
+    var diffs = [
+      Math.abs(want.igst - round2(numOr0(row.iamt))),
+      Math.abs(want.cgst - round2(numOr0(row.camt))),
+      Math.abs(want.sgst - round2(numOr0(row.samt)))
+    ];
+    return diffs.some(function (d) { return d > limit + 1e-9; });
+  }
+
+  // Rewrite a row's heads to the portal's figure. `maxAdjust` caps the change
+  // per head; a head beyond the cap is left as it was so the row is still
+  // reported. Returns the new row plus what moved.
+  function fixRow(row, maxAdjust) {
+    var limit = Math.abs(Number(maxAdjust) || 0);
+    var want = expectedHeads(row);
+    var next = cloneRow(row);
+    var moves = [];
+    function set(field, target) {
+      var was = round2(numOr0(next[field]));
+      var delta = round2(target - was);
+      if (Math.abs(delta) < 0.005) return;
+      if (Math.abs(delta) > limit + 1e-9) { moves.push({ field: field, was: was, want: target, skipped: true, delta: delta }); return; }
+      next[field] = round2(target);
+      moves.push({ field: field, was: was, now: round2(target), delta: delta });
+    }
+    // Only move a head the row uses; never introduce a head the row never had
+    // (a B2B row with only CGST/SGST must not gain IGST).
+    var rc = rateCheck(row);
+    if (rc.mode === 'igst' || rc.mode === 'mixed') set('iamt', want.igst);
+    if (rc.mode === 'cgst_sgst' || rc.mode === 'mixed') { set('camt', want.cgst); set('samt', want.sgst); }
+    if (rc.mode === 'none' && (numOr0(row.camt) || numOr0(row.samt) || numOr0(row.iamt))) {
+      if (numOr0(row.iamt) && !numOr0(row.camt) && !numOr0(row.samt)) set('iamt', want.igst);
+      else { set('camt', want.cgst); set('samt', want.sgst); }
+    }
+    return { row: next, moves: moves, changed: moves.some(function (m) { return !m.skipped; }) };
+  }
+
+  // Fix a whole table. Rows that cannot be fixed within the cap are reported
+  // with what they needed, so the user can raise the cap or correct the data.
+  function autoFix(rows, maxAdjust) {
+    var out = [];
+    var fixed = 0;
+    var skipped = [];
+    var totalMoved = 0;
+    var details = [];
+    rows.forEach(function (row) {
+      var r = fixRow(row, maxAdjust);
+      out.push(r.row);
+      if (r.changed) {
+        fixed += 1;
+        r.moves.forEach(function (m) { if (!m.skipped) totalMoved = round2(totalMoved + Math.abs(m.delta)); });
+        details.push({ id: row.id, hsn_sc: row.hsn_sc, uqc: row.uqc, rt: row.rt, moves: r.moves.filter(function (m) { return !m.skipped; }) });
+      } else if (r.moves.length) {
+        skipped.push({ id: row.id, hsn_sc: row.hsn_sc, hsn: row.hsn_sc, moves: r.moves.filter(function (m) { return m.skipped; }) });
+      }
+    });
+    return { rows: out, fixed: fixed, skipped: skipped, totalMoved: round2(totalMoved), details: details };
+  }
+
+  // Turn negative amounts positive. Credit notes and returns legitimately
+  // carry negative rows, so this is a user choice, never automatic; the count
+  // and the amount moved are reported so the change can be seen and undone.
+  // Only the quantity and the money heads are flipped — the code, rate and
+  // unit identify the bucket and must not change.
+  var FLIP_FIELDS = ['qty', 'txval', 'iamt', 'camt', 'samt', 'csamt'];
+  function flipNegatives(rows) {
+    var flipped = 0;
+    var detail = [];
+    var out = rows.map(function (row) {
+      var next = cloneRow(row);
+      var touched = [];
+      FLIP_FIELDS.forEach(function (f) {
+        var v = numOr0(next[f]);
+        if (v < 0) { next[f] = round2(Math.abs(v)); touched.push(f); }
+      });
+      if (touched.length) {
+        flipped += 1;
+        detail.push({ id: row.id, hsn_sc: row.hsn_sc, fields: touched });
+      }
+      return next;
+    });
+    return { rows: out, flipped: flipped, detail: detail };
+  }
+
   // A row's findings, each with a severity, a field to highlight and a
   // sentence the user can act on.
   function checkRow(row, options) {
@@ -358,14 +485,139 @@
     return row;
   }
 
+  var TAX_FIELDS = { igst: 1, cgst: 1, sgst: 1, cess: 1 };
+
+  // The two header vocabularies name the same fields differently: the alias
+  // table (gst-columns) says "taxable"/"cgst", the band reader says the row's
+  // own key "txval"/"camt". Fold one onto the other at the point of reading.
+  var FIELD_ALIAS = {
+    txval: 'taxable', rt: 'rate', iamt: 'igst', camt: 'cgst', samt: 'sgst', csamt: 'cess',
+    hsn_sc: 'hsn'
+  };
+
+  // Field for the merged heading an export prints above its table. "Central
+  // Tax" holds CGST, "State/UT Tax" SGST/UTGST, "Integrated Tax" IGST. Declared
+  // before findHeaderRow, which reads it at call time.
+  var BAND_FIELD = {};
+  [
+    { field: 'hsn', words: ['HSN', 'HSN SAC', 'SAC', 'HSN/SAC', 'HSN CODE', 'SAC CODE'] },
+    { field: 'desc', words: ['DESCRIPTION', 'PARTICULARS', 'DETAILS', 'ITEM', 'PRODUCT'] },
+    { field: 'uqc', words: ['UQC', 'UOM', 'UNIT', 'QUANTITY UNIT'] },
+    { field: 'qty', words: ['QUANTITY', 'QTY'] },
+    { field: 'rt', words: ['RATE', 'RATE OF TAX', 'TAX RATE'] },
+    { field: 'txval', words: ['TAXABLE', 'TAXABLE VALUE', 'TXVAL'] },
+    { field: 'iamt', words: ['IGST', 'INTEGRATED TAX', 'INTEGRATED'] },
+    { field: 'camt', words: ['CGST', 'CENTRAL TAX', 'CENTRAL'] },
+    { field: 'samt', words: ['SGST', 'STATE TAX', 'STATE/UT TAX', 'UTGST'] },
+    { field: 'csamt', words: ['CESS', 'COMPENSATION CESS'] }
+  ].forEach(function (b) { b.words.forEach(function (w) { BAND_FIELD[w] = b.field; }); });
+
+  // A cell that names no field but is plainly a quantity of money or count
+  // ("Amount", "Amt", "Value", "–", a blank merged cell).
+  function genericCell(h) {
+    var n = Columns.normHeader(h);
+    if (!n) return true;
+    return /^(AMOUNT|AMT|VALUE|TOTAL|TAX|AUS|RATE|VALUE RS|AMOUNT RS|RS)$/.test(n) || Columns.alignKey(h) === '';
+  }
+
   function findHeaderRow(rows) {
-    // The header is the first row that names at least two known fields.
     for (var i = 0; i < Math.min(rows.length, 25); i++) {
       var mapped = (rows[i] || []).map(function (h) { return Columns.canonical(h); });
       var known = mapped.filter(function (f) { return f; });
-      if (known.indexOf('hsn') !== -1 && known.length >= 2) return { index: i, mapped: mapped };
+      var next = rows[i + 1] || [];
+      var nextKnown = next.map(function (h) { return Columns.canonical(h); }).filter(Boolean);
+
+      // A merged band row carries no HSN of its own (the HSN is in the row
+      // beneath), so the row is a candidate when EITHER it, or the row below
+      // it, names the HSN column.
+      var thisIsBand = known.length >= 2 && nextKnown.indexOf('hsn') !== -1;
+      var selfHeader = known.indexOf('hsn') !== -1 && known.length >= 2;
+      if (!thisIsBand && !selfHeader) continue;
+
+      // Two-row header? The row below must be a real column-name row (it
+      // names at least two fields, including the HSN), and at least one tax
+      // heading in this row must have a generic cell ("Amount", "Rate", "–")
+      // beneath it. That combination is a merged band over the real names;
+      // a normal single header's next row is data and has neither.
+      var genericUnderBand = next.some(function (h, c) {
+        return genericCell(h) && !!BAND_FIELD[Columns.normHeader(rows[i][c])];
+      });
+      if (thisIsBand && nextKnown.length >= 2 && genericUnderBand) {
+        // A merged-band header (two rows) is read, but the mapping is not yet
+        // complete for every ERP variant. Only trust it when every tax column
+        // resolved; otherwise fall back to the single-row read, which at worst
+        // reports the tax heads as unmapped instead of importing zeros.
+        var banded = bandMapped(rows[i], rows[i + 1]);
+        var taxCols = banded.filter(function (f) { return TAX_FIELDS[f]; }).length;
+        var genericTax = next.filter(function (h) { return genericCell(h); }).length;
+        if (taxCols >= 1 && taxCols >= genericTax - 1) {
+          return { index: i, mapped: banded, twoRow: true };
+        }
+      }
+      if (selfHeader) return { index: i, mapped: mapped, twoRow: false };
     }
     return null;
+  }
+
+  // Read a two-row header. The band names the family of columns; the row
+  // beneath names each one. Under "Central Tax" the cells are Amount and Rate:
+  // the first is camt, the second is the CGST rate — half of the main rate,
+  // not a field of its own — so a sub-rate is used only when the sheet has no
+  // rate column at all. Returns a canonical field per column, or null.
+  function bandMapped(bandRow, subRow) {
+    var cols = Math.max((bandRow || []).length, (subRow || []).length);
+    // Which columns sit under a tax band (including merged cells, where the
+    // heading is printed once and the cells to its right are blank). A "Rate"
+    // under a tax band is the sub-rate (9 for an 18% row), not the row rate.
+    var underTax = [];
+    var current = null;
+    for (var r = 0; r < cols; r++) {
+      var head = BAND_FIELD[Columns.normHeader(bandRow[r])];
+      if (head) current = head;
+      else if (Columns.normHeader(bandRow[r]) !== '' && !BAND_FIELD[Columns.normHeader(bandRow[r])]) current = null;
+      underTax[r] = current;
+    }
+    var hasOwnRate = false;
+    for (var q = 0; q < cols; q++) {
+      if (Columns.canonical(subRow[q]) === 'rate' && !(underTax[q] && TAX_FIELDS[underTax[q]])) hasOwnRate = true;
+    }
+    var out = [];
+    var band = null;
+    var seen = 0;
+    for (var c = 0; c < cols; c++) {
+      var rawUp = Columns.normHeader(bandRow[c]);
+      var up = BAND_FIELD[rawUp];
+      if (up) { band = up; seen = 0; }        // a merged heading starts a band
+      // An empty band cell is the continuation of a merged heading ("Central
+      // Tax" spans the Amount and Rate columns); it does not end the band. A
+      // heading with no field of its own (a group title) does end it.
+      else if (rawUp !== '' && !BAND_FIELD[rawUp]) band = null;
+
+      var sub = Columns.normHeader(subRow[c]);
+      var subField = Columns.canonical(subRow[c]);
+
+      // A cell that names a field itself always wins ("Taxable Value",
+      // "Tax Rate", "HSN/SAC", "Quantity"); "Value" alone under "Taxable
+      // Value" is the amount, and "Rate" under a tax band is the sub-rate.
+      var explicitField = subField && !/^(VALUE|RATE)$/.test(sub);
+      if (explicitField) { out.push(subField); continue; }
+
+      if (sub === 'AMOUNT' || sub === 'AMT' || sub === 'VALUE' || sub === 'AUS' || sub === 'TOTAL' || sub === '') {
+        out.push(band ? (seen++ === 0 ? band : (TAX_FIELDS[band] ? 'rt' : null)) : null);
+        continue;
+      }
+      if (sub === 'RATE' || sub === 'RATE PCT' || sub === 'RT') {
+        // A rate cell closes its Amount/Rate pair, so the next Amount under
+        // the same heading starts a new group.
+        seen = 0;
+        out.push(band && !hasOwnRate ? 'rt' : null);
+        continue;
+      }
+      if (subField) { out.push(subField); continue; }
+      if (band && genericCell(subRow[c])) { out.push(band); continue; }
+      out.push(null);
+    }
+    return out;
   }
 
   // A sheet / paste may carry the portal's own header and a title block above
@@ -376,6 +628,7 @@
     if (!header) return report;
     report.headerFound = true;
     report.headerRow = header.index + 1;
+    report.twoRow = !!header.twoRow;
     var columns = header.mapped;
     if (explicit) {
       Object.keys(explicit).forEach(function (field) {
@@ -393,13 +646,16 @@
         report.unknownHeads.push(String(h).trim());
       }
     });
-    for (var r = header.index + 1; r < rows.length; r++) {
+    for (var r = header.index + (header.twoRow ? 2 : 1); r < rows.length; r++) {
       var cells = rows[r] || [];
       if (!cells.length) continue;
       var row = blankRow();
       var filled = false;
       for (var c = 0; c < cells.length; c++) {
-        var field = columns[c];
+        // bandMapped emits the row-shaped names (txval, camt…); the single-row
+        // alias table emits the sheet-style names (taxable, cgst…). Both mean
+        // the same field, so fold them before the branch.
+        var field = FIELD_ALIAS[columns[c]] || columns[c];
         if (!field) continue;
         var v = cells[c];
         if (v === undefined || v === null || String(v).trim() === '') continue;
@@ -457,6 +713,7 @@
         skipped: rep.skipped,
         headerFound: rep.headerFound,
         headerRow: rep.headerRow,
+        twoRow: !!rep.twoRow,
         columns: rep.columns,
         unknownHeads: rep.unknownHeads
       }
@@ -740,6 +997,11 @@
     sameKey: sameKey,
     isServiceCode: isServiceCode,
     rateCheck: rateCheck,
+    expectedHeads: expectedHeads,
+    fixWouldExceed: fixWouldExceed,
+    fixRow: fixRow,
+    autoFix: autoFix,
+    flipNegatives: flipNegatives,
     checkRow: checkRow,
     normalizeRow: normalizeRow,
     rowsFromDocument: rowsFromDocument,

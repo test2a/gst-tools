@@ -57,6 +57,25 @@
     LOOKUP[normHeader(field)] = field;
   });
 
+  // The statutory names, and the phrases an ERP or a portal export uses that
+  // are a tax head without naming it: "Integrated Tax Amount", "State/UT Tax
+  // Amount", "Output CGST". The shared table (ALIASES) stays HSN-first; these
+  // extend it rather than duplicate it.
+  Object.assign(LOOKUP, {
+    'INTEGRATED TAX': 'igst', 'INTEGRATED TAX AMOUNT': 'igst', 'IGST AMOUNT': 'igst',
+    'CENTRAL TAX': 'cgst', 'CENTRAL TAX AMOUNT': 'cgst', 'CENTRAL GST': 'cgst', 'CGST AMOUNT': 'cgst',
+    'STATE TAX': 'sgst', 'STATE TAX AMOUNT': 'sgst', 'STATE UT TAX': 'sgst', 'STATE UT TAX AMOUNT': 'sgst',
+    'STATE TAX UTGST': 'sgst', 'UTGST': 'sgst', 'UTGST AMOUNT': 'sgst', 'STATE UTGST AMOUNT': 'sgst',
+    'CESS AMOUNT': 'cess', 'COMPENSATION CESS AMOUNT': 'cess',
+    'OUTPUT IGST': 'igst', 'OUTPUT CGST': 'cgst', 'OUTPUT SGST': 'sgst', 'OUTPUT CESS': 'cess',
+    'IGST PAYABLE': 'igst', 'CGST PAYABLE': 'cgst', 'SGST PAYABLE': 'sgst',
+    'TOTAL TAXABLE VALUE': 'taxable', 'TAXABLE AMOUNT': 'taxable', 'TAXABLE VALUE AMOUNT': 'taxable',
+    'TAX RATE': 'rate', 'GST RATE PERCENT': 'rate', 'RATE PERCENT': 'rate', 'RATE OF GST': 'rate',
+    'TOTAL QUANTITY': 'qty', 'QTY SOLD': 'qty', 'QUANTITY SOLD': 'qty',
+    'TOTAL VALUE': 'val', 'NET VALUE': 'val', 'INVOICE VALUE': 'val',
+    'UNIT OF MEASURE': 'uqc', 'UNITS OF MEASURE': 'uqc', 'UNIT QUANTITY CODE UQC': 'uqc'
+  });
+
   // Return the canonical field for a header cell, or null when the header is
   // one the tools do not know (kept visible as "ignored" rather than guessed).
   function canonical(header) {
@@ -80,11 +99,48 @@
     return out;
   }
 
+  // A header as the alignment check sees it: the digits and the words that
+  // tell one head from another, with the boilerplate an export wraps them in
+  // ("Amount", "Total", "Value", "Tax") dropped. "Integrated Tax Amount" and
+  // "IGST Amt" then both reduce to "INTEGRATED TAX" and align; "Taxable Aus"
+  // and "Tax Amount" do not.
+  var NOISE = { AMOUNT: 1, AMT: 1, TOTAL: 1, VALUE: 1, TAX: 1, RS: 1, INR: 1, INCL: 1, EXCL: 1, OF: 1, THE: 1, PERCENT: 1, PCT: 1, DECIMAL: 1, AND: 1, FOR: 1 };
+  function alignKey(header) {
+    var words = normHeader(header).split(' ').filter(function (w) {
+      return w && !NOISE[w];
+    });
+    return words.join(' ');
+  }
+
+  // Pair two header rows column by column (a title row above the real one,
+  // or a two-row header). A column aligns when the two names share a word
+  // ("TAXABLE" in "Taxable Aus" and "Taxable Value"). Returns the mapping from
+  // the *source* header to the *target* header's field set, or nulls.
+  function align(sourceHeaders, targetHeaders) {
+    var srcKeys = sourceHeaders.map(alignKey);
+    var tgtKeys = targetHeaders.map(alignKey);
+    return srcKeys.map(function (key) {
+      if (!key) return null;
+      var best = -1;
+      var bestScore = 0;
+      tgtKeys.forEach(function (tkey, i) {
+        if (!tkey || tkey === key) { if (tkey === key) { best = i; bestScore = 999; } return; }
+        var sw = key.split(' ');
+        var tw = tkey.split(' ');
+        var shared = sw.filter(function (w) { return tw.indexOf(w) !== -1; }).length;
+        if (shared > bestScore) { bestScore = shared; best = i; }
+      });
+      return bestScore > 0 ? best : null;
+    });
+  }
+
   return {
     CANON: CANON,
     ALIASES: ALIASES,
     normHeader: normHeader,
     canonical: canonical,
-    mapped: mapped
+    mapped: mapped,
+    alignKey: alignKey,
+    align: align
   };
 });

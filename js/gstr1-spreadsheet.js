@@ -76,7 +76,11 @@
   function fieldFor(header) {
     var canonical = Columns.canonical(header);
     if (canonical) {
-      return { taxval: 'txval', taxable: 'txval', rate: 'rt', igst: 'iamt', cgst: 'camt', sgst: 'samt', cess: 'csamt', qty: 'qty', uqc: 'uqc', desc: 'desc', hsn: 'hsn_sc' }[canonical] || null;
+      return {
+        taxval: 'txval', taxable: 'txval', rate: 'rt', igst: 'iamt', cgst: 'camt',
+        sgst: 'samt', cess: 'csamt', qty: 'qty', uqc: 'uqc', desc: 'desc', hsn: 'hsn_sc',
+        val: 'val'
+      }[canonical] || null;
     }
     var h = Columns.normHeader(header);
     return EXTRA_LOOKUP[h] || null;

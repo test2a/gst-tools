@@ -545,6 +545,13 @@ tr:focus-within .row-tools { opacity: 1; }
 
 .hsn-demo { font-size: 11px; }
 
+/* The ± cap next to "Fix tax to rate" */
+.fix-cap {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; color: var(--muted); font-weight: 600;
+}
+.fix-cap .input { width: 74px; height: 30px; font-family: var(--font-mono); font-size: 11px; text-align: right; }
+
 @media (max-width: 900px) {
   /* In a column flex row, an inline-flex link stretches to fill the line and
      gains the row's extra height. A link is one line: cap it at that. */

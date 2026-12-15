@@ -372,6 +372,134 @@ test('a file that is not a workbook fails with a message, not a crash', function
 });
 
 // ---------------------------------------------------------------------------
+// Paise-exact auto-fix
+// ---------------------------------------------------------------------------
+
+test('auto-fix makes a few-paise drift exact', function () {
+  var r = row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 89.99, samt: 90.01 });
+  var out = H.fixRow(r, 1);
+  assert.strictEqual(out.changed, true);
+  assert.strictEqual(out.row.camt, 90);
+  assert.strictEqual(out.row.samt, 90);
+});
+
+test('auto-fix never touches taxable value or rate', function () {
+  var r = row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 89.99, samt: 90.01, csamt: 5 });
+  var before = H.cloneRow(r);
+  var out = H.fixRow(r, 1);
+  assert.strictEqual(out.row.txval, before.txval);
+  assert.strictEqual(out.row.rt, before.rt);
+  assert.strictEqual(out.row.csamt, before.csamt);
+  assert.strictEqual(out.row.iamt, before.iamt);
+  // every move the fix reports is a tax head, never the taxable value or rate
+  out.moves.forEach(function (m) {
+    assert.ok(['iamt', 'camt', 'samt'].indexOf(m.field) !== -1, 'unexpected field moved: ' + m.field);
+  });
+});
+
+test('auto-fix respects the maximum adjustment', function () {
+  var r = row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 80, samt: 80 });
+  var out = H.fixRow(r, 1);
+  assert.strictEqual(out.changed, false);
+  assert.ok(out.moves.length > 0);
+  out.moves.forEach(function (m) { assert.strictEqual(m.skipped, true); });
+  assert.strictEqual(out.row.camt, 80);
+  assert.strictEqual(out.row.samt, 80);
+
+  var all = H.autoFix([r], 20);
+  assert.strictEqual(all.fixed, 1);
+  assert.strictEqual(all.rows[0].camt, 90);
+  assert.strictEqual(all.rows[0].samt, 90);
+});
+
+test('auto-fix does not introduce a head the row never had', function () {
+  var r = row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, iamt: 0, camt: 89.99, samt: 90.01 });
+  var out = H.fixRow(r, 1);
+  assert.strictEqual(out.row.iamt, 0);
+  assert.strictEqual(out.row.camt, 90);
+  assert.strictEqual(out.row.samt, 90);
+});
+
+test('auto-fix handles a mixed inter/intra row', function () {
+  var r = row({ hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, iamt: 90, camt: 44.5, samt: 45 });
+  var rc = H.rateCheck(r);
+  assert.strictEqual(rc.igstTaxable, 500);
+  var out = H.fixRow(r, 1);
+  assert.strictEqual(out.row.iamt, 90);
+  assert.strictEqual(out.row.camt, 45);
+  assert.strictEqual(out.row.samt, 45);
+  assert.strictEqual(H.rateCheck(out.row).igstTaxable, 500, 'the inter-state taxable share is unchanged');
+});
+
+test('auto-fix reports rows it could not fix', function () {
+  var good = row({ id: 'good', hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 89.99, samt: 90.01 });
+  var bad = row({ id: 'bad', hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 1000, camt: 80, samt: 80 });
+  var all = H.autoFix([good, bad], 1);
+  assert.strictEqual(all.fixed, 1);
+  assert.strictEqual(all.skipped.length, 1);
+  assert.strictEqual(all.skipped[0].id, 'bad');
+  assert.ok(all.skipped[0].moves.length > 0);
+  all.skipped[0].moves.forEach(function (m) { assert.strictEqual(m.skipped, true); });
+});
+
+test('auto-fix total moved is the sum of absolute changes', function () {
+  var a = row({ id: 'a', hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 90, samt: 89.98 });
+  var b = row({ id: 'b', hsn_sc: '84713010', uqc: 'NOS', rt: 18, txval: 1000, iamt: 179.98 });
+  var all = H.autoFix([a, b], 1);
+  assert.strictEqual(all.fixed, 2);
+  // row a moves samt +0.02, row b moves iamt +0.02
+  assert.strictEqual(all.totalMoved, 0.04);
+});
+
+test('nil-rate row is left alone', function () {
+  var r = row({ hsn_sc: '84713010', uqc: 'NOS', rt: 0, txval: 1000 });
+  var all = H.autoFix([r], 1);
+  assert.strictEqual(all.fixed, 0);
+  assert.strictEqual(all.skipped.length, 0);
+  assert.strictEqual(all.totalMoved, 0);
+  assert.strictEqual(all.details.length, 0);
+  assert.strictEqual(all.rows[0].txval, 1000);
+  assert.strictEqual(all.rows[0].camt, 0);
+  assert.strictEqual(all.rows[0].samt, 0);
+  assert.strictEqual(all.rows[0].iamt, 0);
+});
+
+test('auto-fix functions are exported from the module', function () {
+  assert.strictEqual(typeof H.expectedHeads, 'function');
+  assert.strictEqual(typeof H.fixRow, 'function');
+  assert.strictEqual(typeof H.fixWouldExceed, 'function');
+  assert.strictEqual(typeof H.autoFix, 'function');
+});
+
+// ---------------------------------------------------------------------------
+// A real statutory export: the portal's own head names, UQC joined to its
+// description ("SET-SETS", "NA-NA", "GMS-GRAMMES"). This is the shape an
+// offline-utility / ERP download uses, kept as a fixture so the vocabulary
+// and UQC folding can never silently regress.
+// ---------------------------------------------------------------------------
+
+test('the statutory portal export maps every tax head and folds joined UQCs', function () {
+  var fs = require('fs');
+  var dir = path.join(__dirname, '..', 'samples', 'gstr9-hsn-statutory.csv');
+  var rows = X.parseCsvText(fs.readFileSync(dir, 'utf8'));
+  var imp = H.parseImport({ kind: 'table', rows: rows });
+  assert.strictEqual(imp.report.headerFound, true);
+  assert.deepStrictEqual(imp.report.unknownHeads, [], 'no head is left unmapped');
+  var first = imp.rows[0];
+  assert.strictEqual(first.hsn_sc, '730792');
+  assert.strictEqual(first.uqc, 'SET', 'SET-SETS is the code plus its description');
+  assert.strictEqual(first.txval, 40340.47);
+  assert.strictEqual(first.camt, 3630.64);
+  assert.strictEqual(first.samt, 3630.64);
+  assert.strictEqual(first.iamt, 0);
+  assert.strictEqual(imp.rows.filter(function (r) { return r.iamt === 828; }).length, 1, 'IGST row read');
+  assert.strictEqual(imp.rows.filter(function (r) { return r.uqc === 'NA'; }).length, 2, 'NA-NA is a service unit');
+  assert.strictEqual(imp.rows.filter(function (r) { return r.uqc === 'GMS'; }).length, 1, 'GMS-GRAMMES');
+  var v = H.validate(H.withIds(imp.rows, 1), { requiredLength: 0 });
+  assert.strictEqual(v.results.filter(function (r) { return r.issues.some(function (i) { return i.code.indexOf('uqc') === 0; }); }).length, 0, 'every UQC is valid');
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

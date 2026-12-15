@@ -537,13 +537,15 @@
         // A blank or a non-finite value is not a number to round; leave it as
         // the user typed it so the check still reports it.
         if (typeof v !== 'number' || !isFinite(v)) return;
-        // A value already written at this precision rounds to itself. Deciding
-        // that here, on the digits as typed, keeps "0.30000000000000004"
-        // (0.1+0.2) out of the change report and keeps the second pass a no-op.
-        // The tolerance is 1e-9 for every field, at every precision (a value
-        // 1e-9 off its rounding is reported); it is not scaled by the value.
-        if (decimalsOf(v) <= dp || Math.abs(roundTo(v, dp) - v) <= ROUND_TOL) return;
+        // Does this value differ from itself written at `dp` decimals? That is
+        // the only question. A float artefact (0.1 + 0.2 = 0.30000000000000004)
+        // and a real long tail (336847.9199999999) both differ textually, and
+        // both should become the 2-dp figure; comparing the *rounded* value
+        // back to the input with a fixed 1e-9 tolerance got the second case
+        // wrong, because 1e-10 of difference on a 3-lakh value is a real
+        // half-paisa move, not noise.
         var now = roundTo(v, dp);
+        if (now === v) return;                     // already exact at this precision
         next[f] = now;
         moved.push({ field: f, was: v, now: now });
       });

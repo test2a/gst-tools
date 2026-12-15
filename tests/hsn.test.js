@@ -577,13 +577,25 @@ test('round-off leaves clean rows alone', function () {
   assert.strictEqual(out.changed, 0);
   assert.deepStrictEqual(out.detail, []);
   assert.deepStrictEqual(out.rows[0], r);
-  // A float artefact (0.1 + 0.2 = 0.30000000000000004) is not a value to move:
-  // rounding it to 0.3 would be a display-only change well under 1e-9, and it
-  // must not count as a change either.
-  assert.ok(0.30000000000000004 > 0.3, 'the artefact is a hair above the clean value');
+});
+
+test('a float artefact is normalised, not left in the filed figure', function () {
+  // 0.1 + 0.2 is 0.30000000000000004. Writing that into a return is exactly
+  // the "long tail" a user sees, so it becomes 0.30 — and a second pass is a
+  // no-op.
   var f = H.roundOff([row({ id: 'f', txval: 0.1 + 0.2 })], 2);
-  assert.strictEqual(f.changed, 0);
-  assert.strictEqual(f.detail.length, 0);
+  assert.strictEqual(f.changed, 1);
+  assert.strictEqual(f.rows[0].txval, 0.3);
+  assert.strictEqual(H.roundOff(f.rows, 2).changed, 0, 'idempotent');
+});
+
+test('a long decimal tail on a large value is rounded, not skipped', function () {
+  // Reported: 336847.9199999999 stayed as it was. It is a half-paisa away
+  // from 336847.92 and must move.
+  var out = H.roundOff([row({ id: 'g', txval: 336847.9199999999, camt: 60632.62559999999 })], 2);
+  assert.strictEqual(out.changed, 1);
+  assert.strictEqual(out.rows[0].txval, 336847.92);
+  assert.strictEqual(out.rows[0].camt, 60632.63);
 });
 
 test('column order never matters', function () {

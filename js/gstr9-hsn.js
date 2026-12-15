@@ -749,6 +749,22 @@
     return columns;
   }
 
+  // Does a column name look like one of the fields this tool reads? Used to
+  // tell a harmless extra column ("Sr No", "Remarks") from a misspelled or
+  // unrecognised one ("Taxable Aus", "State Tax Amt") that may be dropping
+  // real data.
+  var FIELD_WORDS = ['HSN', 'SAC', 'DESC', 'DESCRIPTION', 'PARTICULARS', 'UQC', 'UOM', 'UNIT',
+    'QTY', 'QUANTITY', 'RATE', 'RT', 'TAXABLE', 'TXVAL', 'VALUE', 'AMOUNT', 'IGST', 'CGST',
+    'SGST', 'UTGST', 'CESS', 'TAX', 'NET'];
+  function looksLikeOurField(h) {
+    var n = Columns.normHeader(h);
+    if (!n) return false;
+    var words = n.split(' ');
+    return words.some(function (w) {
+      return FIELD_WORDS.some(function (f) { return w === f || (f.length > 3 && w.indexOf(f) === 0); });
+    });
+  }
+
   function findHeaderRow(rows) {
     for (var i = 0; i < Math.min(rows.length, 25); i++) {
       var mapped = (rows[i] || []).map(function (h) { return Columns.canonical(h); });
@@ -853,7 +869,7 @@
   // it; skip anything before the header and stop at the first totals row.
   function rowsFromTable(rows, explicit) {
     var header = findHeaderRow(rows);
-    var report = { headerFound: false, headerRow: null, columns: {}, unknownHeads: [], rowsIn: 0, skipped: 0, out: [] };
+    var report = { headerFound: false, headerRow: null, columns: {}, unknownHeads: [], ignoredHeads: [], rowsIn: 0, skipped: 0, out: [] };
     if (!header) return report;
     report.headerFound = true;
     report.headerRow = header.index + 1;
@@ -872,7 +888,13 @@
         if (!report.columns[columns[c]]) report.columns[columns[c]] = String(h);
         else if (String(h).trim()) report.columns[columns[c]] += ' + ' + String(h);
       } else if (String(h).trim()) {
-        report.unknownHeads.push(String(h).trim());
+        // An extra column is ignored without ceremony when it is plainly not
+        // one of ours (a counter, a name, a remark, a totals column). It is
+        // only reported when it *looks like* a field we use — a misspelling of
+        // "Taxable" or "Rate" — because then a whole column of data may be
+        // missing and the user has to know.
+        if (looksLikeOurField(h)) report.unknownHeads.push(String(h).trim());
+        else report.ignoredHeads.push(String(h).trim());
       }
     });
     for (var r = header.index + (header.twoRow ? 2 : 1); r < rows.length; r++) {
@@ -930,7 +952,7 @@
       var rows = rowsFromJson(input.text || '');
       return {
         rows: rows,
-        report: { source: 'JSON', rowsIn: rows.length, skipped: 0, headerFound: false, columns: {}, unknownHeads: [] }
+        report: { source: 'JSON', rowsIn: rows.length, skipped: 0, headerFound: false, columns: {}, unknownHeads: [], ignoredHeads: [] }
       };
     }
     var rep = rowsFromTable(input.rows || [], input.explicitColumns || null);
@@ -944,7 +966,8 @@
         headerRow: rep.headerRow,
         twoRow: !!rep.twoRow,
         columns: rep.columns,
-        unknownHeads: rep.unknownHeads
+        unknownHeads: rep.unknownHeads,
+        ignoredHeads: rep.ignoredHeads
       }
     };
   }

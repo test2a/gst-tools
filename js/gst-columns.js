@@ -71,6 +71,7 @@
     'IGST PAYABLE': 'igst', 'CGST PAYABLE': 'cgst', 'SGST PAYABLE': 'sgst',
     'TOTAL TAXABLE VALUE': 'taxable', 'TAXABLE AMOUNT': 'taxable', 'TAXABLE VALUE AMOUNT': 'taxable',
     'TAX RATE': 'rate', 'GST RATE PERCENT': 'rate', 'RATE PERCENT': 'rate', 'RATE OF GST': 'rate',
+    'HSN RATE': 'rate', 'HSN TAX RATE': 'rate', 'RATE OF HSN': 'rate', 'TAX PERCENT': 'rate',
     'TOTAL QUANTITY': 'qty', 'QTY SOLD': 'qty', 'QUANTITY SOLD': 'qty',
     'TOTAL VALUE': 'val', 'NET VALUE': 'val', 'INVOICE VALUE': 'val',
     'UNIT OF MEASURE': 'uqc', 'UNITS OF MEASURE': 'uqc', 'UNIT QUANTITY CODE UQC': 'uqc'

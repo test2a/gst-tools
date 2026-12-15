@@ -172,8 +172,9 @@ test('a CSV paste maps its heads, cleans amounts and skips the totals row', func
   assert.strictEqual(imp.report.headerFound, true);
   assert.strictEqual(imp.report.rowsIn, 4);
   assert.strictEqual(imp.report.skipped, 1, 'the Total line is not an entry');
-  assert.strictEqual(imp.report.unknownHeads.length, 1);
-  assert.strictEqual(imp.report.unknownHeads[0], 'Total');
+  // "Total" is a totals column, not one of ours: ignored, not reported.
+  assert.deepStrictEqual(imp.report.unknownHeads, []);
+  assert.deepStrictEqual(imp.report.ignoredHeads, ['Total']);
   assert.strictEqual(imp.rows.length, 3);
   assert.strictEqual(imp.rows[0].txval, 600000.5);
   assert.strictEqual(imp.rows[0].iamt, 108000.09);
@@ -610,7 +611,8 @@ test('semicolons, lowercase heads and extra columns are read', function () {
   assert.strictEqual(lower.rows[0].txval, 1000);
   var extra = H.parseImport({ kind: 'table', rows: X.parseCsvText('Sr No,HSN/SAC,Item Name,UQC,Qty,GST Rate,Taxable,IGST,Remarks\n1,730792,R/tee,SET,339,18,1000,180,ok') });
   assert.strictEqual(extra.rows[0].txval, 1000);
-  assert.deepStrictEqual(extra.report.unknownHeads.sort(), ['Item Name', 'Remarks', 'Sr No']);
+  assert.deepStrictEqual(extra.report.unknownHeads, [], 'extras never look like our fields');
+  assert.deepStrictEqual(extra.report.ignoredHeads.sort(), ['Item Name', 'Remarks', 'Sr No']);
 });
 
 test('title rows above the header are skipped', function () {
@@ -648,6 +650,24 @@ test('a lone Amount column is the taxable value only when a rate is present', fu
   assert.strictEqual(withRate.rows[0].txval, 1000);
   var without = H.parseImport({ kind: 'table', rows: X.parseCsvText('HSN,UQC,Amount\n730792,SET,1000') });
   assert.deepStrictEqual(without.report.unknownHeads, ['Amount'], 'ambiguous without a rate: left visible, not guessed');
+});
+
+test('extra columns are ignored, not reported as problems', function () {
+  var csv = 'Sr No,HSN/SAC,Item Name,UQC,Qty,Remarks,HSN Rate,Taxable,IGST,Row Total\n' +
+    '1,730792,Tee,SET,3,ok,18,1000,180,1180';
+  var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.deepStrictEqual(imp.report.unknownHeads, [], 'nothing that looks like a field is missing');
+  assert.deepStrictEqual(imp.report.ignoredHeads.sort(), ['Item Name', 'Remarks', 'Row Total', 'Sr No']);
+  assert.strictEqual(imp.rows[0].rt, 18, '"HSN Rate" is the rate, not an extra');
+  assert.strictEqual(imp.rows[0].txval, 1000);
+});
+
+test('a column that looks like a field but did not map is still reported', function () {
+  var csv = 'HSN,UQC,Rate,Taxable Aus,IGST\n730792,SET,18,1000,180';
+  var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.deepStrictEqual(imp.report.unknownHeads, ['Taxable Aus'],
+    'a misspelling of a field is reported, because dropping it would lose data');
+  assert.deepStrictEqual(imp.report.ignoredHeads, []);
 });
 
 // ---------------------------------------------------------------------------

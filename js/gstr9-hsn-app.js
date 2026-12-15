@@ -506,7 +506,13 @@
     setImportMessage('ok',
       'Imported ' + rows.length + ' ' + plural(rows.length, 'row') + ' from ' + label +
       (parsed.report.skipped ? ', skipped ' + parsed.report.skipped + ' blank or total ' + plural(parsed.report.skipped, 'line') : '') +
-      (parsed.report.unknownHeads && parsed.report.unknownHeads.length ? '. Ignored columns: ' + parsed.report.unknownHeads.map(function (h) { return '“' + h + '”'; }).join(', ') : '') +
+      (parsed.report.unknownHeads && parsed.report.unknownHeads.length
+        ? '. These look like columns the tool uses but were not recognised, so check they are not being dropped: ' +
+          parsed.report.unknownHeads.map(function (h) { return '“' + h + '”'; }).join(', ')
+        : '') +
+      (parsed.report.ignoredHeads && parsed.report.ignoredHeads.length
+        ? '. Extra columns ignored: ' + parsed.report.ignoredHeads.map(function (h) { return '“' + h + '”'; }).join(', ')
+        : '') +
       '. ' + mappedSummary(parsed.report.columns) +
       (v.duplicateCount ? ' ' + v.duplicateCount + ' repeated key' + (v.duplicateCount === 1 ? '' : 's') + ' — use Combine.' : ''));
     if ($('#importText')) $('#importText').value = '';

@@ -56,13 +56,34 @@
     return Math.round((v + Number.EPSILON) * 100) / 100;
   }
 
+  // A number as an export writes it: "1,00,000.00", "₹18,000", "Rs. 40,340.47",
+  // "18%", "(1,000.00)" for a negative (accounting convention), and a leading
+  // or trailing minus. A currency word or symbol is stripped wherever it sits,
+  // so a prefix does not become part of the number.
+  function parseAmount(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var s = String(v).trim();
+    if (!s) return null;
+    var negative = false;
+    // Accounting negatives: "(1,000.00)"
+    var paren = /^\((.*)\)$/.exec(s);
+    if (paren) { negative = true; s = paren[1]; }
+    // A currency word or symbol anywhere, and % / spaces / thousands commas
+    s = s.replace(/(rs\.?|inr|₹)/gi, '');
+    s = s.replace(/[\s,%]/g, '');
+    if (!s || s === '-' || s === '+') return null;
+    // A trailing minus ("1,000-") is also negative in some ledgers
+    if (/-$/.test(s)) { negative = true; s = s.slice(0, -1); }
+    if (!/^[-+]?[0-9]*\.?[0-9]+$/.test(s)) return null;
+    var n = Number(s);
+    if (!isFinite(n)) return null;
+    return negative ? -Math.abs(n) : n;
+  }
+
   function numOr0(v) {
-    if (v === null || v === undefined || v === '') return 0;
-    if (typeof v === 'number') return isFinite(v) ? v : 0;
-    var cleaned = String(v).replace(/[\u20b9,\s]/g, '');
-    if (cleaned === '' || cleaned === '-') return 0;
-    var n = Number(cleaned);
-    return isFinite(n) ? n : 0;
+    var n = parseAmount(v);
+    return n === null ? 0 : n;
   }
 
   function isNumLike(v) {
@@ -80,10 +101,16 @@
   // A code pasted as a number (84713010) becomes the same string.
   function cleanCode(v) {
     if (v === null || v === undefined) return '';
+    // A code written as a number loses nothing: 730792 -> "730792".
     var s = typeof v === 'number'
       ? (Number.isInteger(v) ? String(v) : String(v).replace(/\.0+$/, ''))
       : String(v);
-    return s.replace(/[\s'’]/g, '').trim();
+    var trimmed = s.trim();
+    // Exports punctuate the code: "7307.92", "7307 92". Punctuation and spaces
+    // are removed, but a letter is NOT dropped: "84AB" is a bad code to be
+    // reported, not silently turned into "84", which is a different heading.
+    if (/^[0-9\s.\-_/]+$/.test(trimmed)) return trimmed.replace(/[^0-9]/g, '');
+    return trimmed.replace(/[\s'’]/g, '');
   }
 
   // Normalise a pasted rate: 18, "18", "18%", "18 %", 0.18 is NOT treated as
@@ -704,6 +731,24 @@
     return /^(AMOUNT|AMT|VALUE|TOTAL|TAX|AUS|RATE|VALUE RS|AMOUNT RS|RS)$/.test(n) || Columns.alignKey(h) === '';
   }
 
+  // A sheet with no "Taxable Value" but a lone "Amount" column: take it as the
+  // taxable value only when there is a rate column and no other taxable-shaped
+  // column to prefer. It is otherwise ambiguous (the invoice total looks the
+  // same), and importing turnover as tax would be worse than importing nothing.
+  function resolveBareAmount(columns, headerRow, subRow) {
+    if (columns.indexOf('taxable') !== -1) return columns;
+    var hasRate = columns.indexOf('rate') !== -1;
+    if (!hasRate) return columns;
+    var amountCols = [];
+    (headerRow || []).forEach(function (h, c) {
+      var n = Columns.normHeader(h);
+      if (columns[c]) return;
+      if (/^(AMOUNT|AMT|TOTAL AMOUNT|NET AMOUNT|NET|VALUE RS|AMOUNT RS)$/.test(n) || (n === 'VALUE' && columns[c] !== 'taxable')) amountCols.push(c);
+    });
+    if (amountCols.length === 1) columns = columns.slice(), columns[amountCols[0]] = 'taxable';
+    return columns;
+  }
+
   function findHeaderRow(rows) {
     for (var i = 0; i < Math.min(rows.length, 25); i++) {
       var mapped = (rows[i] || []).map(function (h) { return Columns.canonical(h); });
@@ -813,7 +858,7 @@
     report.headerFound = true;
     report.headerRow = header.index + 1;
     report.twoRow = !!header.twoRow;
-    var columns = header.mapped;
+    var columns = resolveBareAmount(header.mapped, header.twoRow ? [].concat(rows[header.index], rows[header.index + 1]) : rows[header.index]);
     if (explicit) {
       Object.keys(explicit).forEach(function (field) {
         var target = explicit[field];

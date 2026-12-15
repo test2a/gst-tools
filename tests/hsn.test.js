@@ -585,6 +585,71 @@ test('round-off leaves clean rows alone', function () {
   assert.strictEqual(f.detail.length, 0);
 });
 
+test('column order never matters', function () {
+  var csv = [
+    'Cess Amount,State/UT Tax Amount,Central Tax Amount,Integrated Tax Amount,Tax Rate,Taxable Value,Total Value,Total Quantity,UQC,Description,HSN',
+    '0,3630.64,3630.64,0,18,40340.47,0,339,SET-SETS,R/tee,730792'
+  ].join('\n');
+  var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.deepStrictEqual(imp.report.unknownHeads, []);
+  var r = imp.rows[0];
+  assert.strictEqual(r.hsn_sc, '730792');
+  assert.strictEqual(r.uqc, 'SET');
+  assert.strictEqual(r.qty, 339);
+  assert.strictEqual(r.rt, 18);
+  assert.strictEqual(r.txval, 40340.47);
+  assert.strictEqual(r.camt, 3630.64);
+  assert.strictEqual(r.samt, 3630.64);
+  assert.strictEqual(r.iamt, 0);
+});
+
+test('semicolons, lowercase heads and extra columns are read', function () {
+  var semi = H.parseImport({ kind: 'table', rows: X.parseCsvText('HSN;UQC;Rate;Taxable Value;CGST\n730792;SET;18;40340.47;3630.64') });
+  assert.strictEqual(semi.rows[0].camt, 3630.64);
+  var lower = H.parseImport({ kind: 'table', rows: X.parseCsvText('hsn,uqc,rate,taxable value,cgst\n730792,SET,18,1000,90') });
+  assert.strictEqual(lower.rows[0].txval, 1000);
+  var extra = H.parseImport({ kind: 'table', rows: X.parseCsvText('Sr No,HSN/SAC,Item Name,UQC,Qty,GST Rate,Taxable,IGST,Remarks\n1,730792,R/tee,SET,339,18,1000,180,ok') });
+  assert.strictEqual(extra.rows[0].txval, 1000);
+  assert.deepStrictEqual(extra.report.unknownHeads.sort(), ['Item Name', 'Remarks', 'Sr No']);
+});
+
+test('title rows above the header are skipped', function () {
+  var csv = 'My Company Ltd,,,,,\nGSTIN: 27AAAAA1111A1Z1,,,,,\nHSN,UQC,Rate,Taxable Value,IGST\n730792,SET,18,40340.47,0';
+  var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.strictEqual(imp.report.headerRow, 3);
+  assert.strictEqual(imp.rows[0].hsn_sc, '730792');
+});
+
+test('amounts written the way ledgers write them', function () {
+  var cases = [
+    ['"Rs. 40,340.47"', 40340.47],
+    ['"INR 1,000.00"', 1000],
+    ['"(1,000.00)"', -1000],
+    ['"1,000.00-"', -1000],
+    ['"\u20b91,000"', 1000],
+    ['"18%"', 18]
+  ];
+  cases.forEach(function (pair) {
+    var csv = 'HSN,UQC,Rate,Taxable Value,CGST\n730792,SET,18,' + pair[0] + ',90';
+    var imp = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+    assert.strictEqual(imp.rows[0].txval, pair[1], pair[0]);
+  });
+});
+
+test('a punctuated HSN code keeps its digits, a lettered one is reported', function () {
+  assert.strictEqual(H.cleanCode('7307.92'), '730792');
+  assert.strictEqual(H.cleanCode('7307 92'), '730792');
+  assert.strictEqual(H.cleanCode(730792), '730792');
+  assert.strictEqual(H.cleanCode('84AB'), '84AB', 'letters are not dropped: that would be a different heading');
+});
+
+test('a lone Amount column is the taxable value only when a rate is present', function () {
+  var withRate = H.parseImport({ kind: 'table', rows: X.parseCsvText('HSN,UQC,Rate,Amount,CGST\n730792,SET,18,1000,90') });
+  assert.strictEqual(withRate.rows[0].txval, 1000);
+  var without = H.parseImport({ kind: 'table', rows: X.parseCsvText('HSN,UQC,Amount\n730792,SET,1000') });
+  assert.deepStrictEqual(without.report.unknownHeads, ['Amount'], 'ambiguous without a rate: left visible, not guessed');
+});
+
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------

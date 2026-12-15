@@ -27,6 +27,7 @@
     above5Cr: false,
     undo: [],
     filter: '',
+    bucket: 'all',
     importText: '',
     importFile: null
   };
@@ -150,15 +151,33 @@
     return { requiredLength: required || 0 };
   }
 
+  // Everything the filters need about the current table, computed once per
+  // render: the check results, the duplicate ids, the digit requirement.
+  function filterContext() {
+    var opts = validateOptions();
+    var v = H.validate(currentRows(), opts);
+    var dupIds = [];
+    v.duplicates.forEach(function (d) { d.ids.forEach(function (id) { dupIds.push(id); }); });
+    return { requiredLength: opts.requiredLength, byId: v.byId, duplicateIds: dupIds, validation: v };
+  }
+
   function commit(message, focusSelector) {
     var active = document.activeElement;
     if (!focusSelector && active && active.getAttribute && (active.getAttribute('data-hsn-field'))) {
       focusSelector = { id: active.getAttribute('data-ident'), field: active.getAttribute('data-hsn-field'), caret: caretOf(active) };
     }
+    // The grid is rebuilt with innerHTML, which replaces the scroll container
+    // and resets its scrollTop to 0. Remember where the user was so a
+    // correction on row 400 does not throw them back to row 1.
+    var wrapBefore = document.querySelector('#hsnGrid .edit-wrap');
+    var scrollTop = wrapBefore ? wrapBefore.scrollTop : 0;
     save();
     renderSummary();
     renderGrid();
+    var wrapAfter = document.querySelector('#hsnGrid .edit-wrap');
+    if (wrapAfter && scrollTop) wrapAfter.scrollTop = scrollTop;
     renderStatus();
+    renderFilters(filterContext());
     renderIssues();
     updateUndoButton();
     if (focusSelector) restoreFocus(focusSelector);
@@ -173,7 +192,19 @@
     var sel = '[data-ident="' + String(target.id).replace(/"/g, '\\"') + '"][data-hsn-field="' + target.field + '"]';
     var el = document.querySelector(sel);
     if (!el) return;
+    // The grid is re-rendered on every commit, which resets the scroll of its
+    // own wrap. Put the edited row back where it was before returning focus,
+    // so a correction on row 400 does not throw the user back to row 1.
+    var row = el.closest('tr');
+    var wrap = el.closest('.edit-wrap');
+    var outsideView = false;
+    if (wrap && row) {
+      var wr = wrap.getBoundingClientRect();
+      var rr = row.getBoundingClientRect();
+      outsideView = rr.top < wr.top || rr.bottom > wr.bottom;
+    }
     el.focus({ preventScroll: true });
+    if (outsideView && row) row.scrollIntoView({ block: 'center' });
     if (target.caret && typeof el.setSelectionRange === 'function') {
       try { el.setSelectionRange(target.caret.start, target.caret.end); } catch (e) { /* number inputs */ }
     }
@@ -230,29 +261,49 @@
       '<span class="sep">·</span><span>taxable <b>' + esc(money(t.txval)) + '</b></span>' +
       '<span class="sep">·</span><span>tax <b>' + esc(money(t.iamt + t.camt + t.samt + t.csamt)) + '</b></span>' +
       (v.errorRows ? '<span class="sep">·</span><span style="color:var(--rose)">' + v.errorRows + ' ' + plural(v.errorRows, 'row') + ' with errors</span>' : '') +
-      (state.filter ? '<span class="sep">·</span><span>filtered</span>' : '');
+      (state.bucket && state.bucket !== 'all' ? '<span class="sep">·</span><span>showing ' + esc(H.FILTERS[state.bucket].label.toLowerCase()) + '</span>' : '') +
+      (state.filter ? '<span class="sep">·</span><span>matching “' + esc(state.filter) + '”</span>' : '');
   }
 
   // ---------------------------------------------------------------------------
   // Render: the grid
   // ---------------------------------------------------------------------------
 
-  function visibleRows(rows) {
-    var filter = state.filter.trim().toUpperCase();
-    if (!filter) return rows;
-    return rows.filter(function (r) {
-      return String(r.hsn_sc || '').toUpperCase().indexOf(filter) !== -1 ||
-        String(r.desc || '').toUpperCase().indexOf(filter) !== -1 ||
-        String(r.uqc || '').toUpperCase().indexOf(filter) !== -1;
+  function visibleRows(rows, ctx) {
+    var text = state.filter.trim().toUpperCase();
+    var base = H.filterRows(rows, state.bucket || 'all', ctx || filterContext());
+    if (!text) return base;
+    return base.filter(function (r) {
+      return String(r.hsn_sc || '').toUpperCase().indexOf(text) !== -1 ||
+        String(r.desc || '').toUpperCase().indexOf(text) !== -1 ||
+        String(r.uqc || '').toUpperCase().indexOf(text) !== -1;
     });
+  }
+
+  // The filter chips: one per bucket, with its count. The count is on the
+  // whole table, not the text search, so a chip always says how many rows in
+  // this table answer that question.
+  function renderFilters(ctx) {
+    var el = $('#hsnFilters');
+    if (!el) return;
+    var counts = H.filterCounts(currentRows(), ctx);
+    el.innerHTML = Object.keys(H.FILTERS).map(function (key) {
+      var n = counts[key];
+      var active = (state.bucket || 'all') === key;
+      // A bucket with nothing in it is still shown, greyed, so the user can
+      // see the check ran and found nothing.
+      return '<button class="filter-chip' + (active ? ' is-active' : '') + (n ? '' : ' is-empty') + '" data-action="filter-bucket" data-bucket="' + attr(key) + '">' +
+        esc(H.FILTERS[key].label) + '<span class="chip-count">' + n + '</span></button>';
+    }).join('');
   }
 
   function renderGrid() {
     var el = $('#hsnGrid');
     if (!el) return;
+    var ctx = filterContext();
     var rows = currentRows();
-    var v = H.validate(rows, validateOptions());
-    var shown = visibleRows(rows);
+    var v = ctx.validation;
+    var shown = visibleRows(rows, ctx);
     if (!shown.length) {
       el.innerHTML = emptyState();
       return;
@@ -310,8 +361,30 @@
       (res && res.issues.length
         ? '<tr class="row-issues-line ' + res.severity + '" data-for="' + attr(row.id) + '"><td colspan="' + (COLUMNS.length + 3) + '"><div class="issue-list">' +
           res.issues.map(function (i) { return '<span class="issue-line">' + icon(i.severity === 'error' ? 'alert' : 'info') + esc(i.message) + '</span>'; }).join('') +
+          repairChips(row, res) +
           '</div></td></tr>'
         : '');
+  }
+
+  // When the HSN code is the problem, offer the codes the master actually
+  // holds around it — the longer ones under a short code, or its parent —
+  // so the user picks a valid code instead of retyping blind. Shown only for
+  // hsn-short / hsn-unknown, never as an automatic change.
+  function repairChips(row, res) {
+    var needs = res.issues.some(function (i) { return i.code === 'hsn-short' || i.code === 'hsn-unknown'; });
+    if (!needs) return '';
+    var opts = H.repairOptions(row.hsn_sc, validateOptions().requiredLength, 6);
+    var list = opts.extend.length ? opts.extend : opts.parent;
+    if (!list.length) {
+      return '<span class="issue-line faint">No valid code under this one — it is not a heading the master knows.</span>';
+    }
+    var label = opts.extend.length ? 'Valid ' + (validateOptions().requiredLength || '') + '-digit codes under ' + esc(row.hsn_sc) + ':'
+      : 'This parent code exists:';
+    return '<span class="issue-line repair-line">' + esc(label) +
+      list.map(function (code) {
+        return '<button class="repair-chip" data-action="use-hsn" data-id="' + attr(row.id) + '" data-code="' + attr(code) + '" title="Replace the code with ' + attr(code) + '">' + esc(code) + '</button>';
+      }).join('') +
+      '</span>';
   }
 
   function cellInput(row, col, severity) {
@@ -503,8 +576,19 @@
     toast(msg);
   }
 
-  function flipNegatives() {
+  // Round quantity and every money head to two decimals, as the portal holds
+  // them. The rate is never touched.
+  function roundOff() {
     var rows = currentRows();
+    if (!rows.length) { toast('No rows to round'); return; }
+    var probe = H.roundOff(rows, 2);
+    if (!probe.changed) { toast('Every row is already at 2 decimals'); return; }
+    pushUndo('round to 2 dp');
+    setRows(probe.rows);
+    commit('Rounded ' + probe.changed + ' ' + plural(probe.changed, 'row') + ' to 2 decimals');
+  }
+
+  function flipNegatives() {    var rows = currentRows();
     if (!rows.length) { toast('No rows to flip'); return; }
     var probe = H.flipNegatives(rows);
     if (!probe.flipped) { toast('No negative entries in this table'); return; }
@@ -514,13 +598,13 @@
     commit('Flipped ' + probe.flipped + ' ' + plural(probe.flipped, 'row') + ' to positive');
   }
 
-  function combine() {
+  function combine(mode) {
     var rows = currentRows();
     pushUndo('combine');
-    var out = H.combineRows(rows);
-    if (!out.removed) { state.undo.pop(); updateUndoButton(); toast('Nothing to combine: each code, UQC and rate is already one line'); return; }
+    var out = H.combineRows(rows, null, mode);
+    if (!out.removed) { state.undo.pop(); updateUndoButton(); toast('Nothing to combine: each code, UQC, rate' + (mode === 'ignore' ? '' : ' and description') + ' is already one line'); return; }
     setRows(out.rows);
-    commit('Combined ' + (out.removed + 1) + ' groups into ' + out.rows.length + ' lines');
+    commit('Combined ' + (out.removed + 1) + ' groups into ' + out.rows.length + ' lines' + (mode === 'ignore' ? ' (description ignored)' : ' (same description)'));
   }
 
   function sortRows() {
@@ -761,6 +845,8 @@
       if (action === 'tab') {
         state.table = el.getAttribute('data-table');
         state.filter = '';
+        state.bucket = 'all';
+        var fEl = $('#filterInput'); if (fEl) fEl.value = '';
         renderTableChrome();
         commit();
       } else if (action === 'add-row') {
@@ -794,10 +880,25 @@
       } else if (action === 'row-issues') {
         var line = document.querySelector('tr[data-for="' + id + '"]');
         if (line) line.classList.toggle('is-open');
+      } else if (action === 'use-hsn') {
+        var code = el.getAttribute('data-code');
+        if (!code) return;
+        pushUndo('change HSN');
+        setRows(H.updateRow(currentRows(), id, { hsn_sc: code }));
+        commit('HSN set to ' + code);
+        var cell = document.querySelector('[data-ident="' + id + '"][data-hsn-field="hsn_sc"]');
+        if (cell) { cell.focus({ preventScroll: true }); cell.closest('tr').scrollIntoView({ block: 'center' }); }
       } else if (action === 'combine') {
-        combine();
+        combine(el.getAttribute('data-mode') || 'desc');
+      } else if (action === 'filter-bucket') {
+        state.bucket = el.getAttribute('data-bucket') || 'all';
+        renderGrid();
+        renderStatus();
+        renderFilters(filterContext());
       } else if (action === 'fix-rows') {
         fixRows();
+      } else if (action === 'round-off') {
+        roundOff();
       } else if (action === 'flip-negatives') {
         flipNegatives();
       } else if (action === 'sort') {

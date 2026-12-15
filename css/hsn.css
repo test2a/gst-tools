@@ -552,6 +552,40 @@ tr:focus-within .row-tools { opacity: 1; }
 }
 .fix-cap .input { width: 74px; height: 30px; font-family: var(--font-mono); font-size: 11px; text-align: right; }
 
+/* Filter chips: one per problem bucket, count on the whole table */
+.hsn-buckets {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 8px 0 2px;
+}
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 11px; font-weight: 600;
+  padding: 4px 9px; border-radius: 999px; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.filter-chip:hover { border-color: var(--line-strong); color: var(--ink-soft); }
+.filter-chip.is-active { background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 34%, transparent); color: var(--brand-deep); }
+.filter-chip.is-empty { opacity: .55; }
+.filter-chip .chip-count {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+  min-width: 16px; padding: 0 4px; border-radius: 999px;
+  background: var(--bg-deep); color: var(--muted); text-align: center;
+}
+.filter-chip.is-active .chip-count { background: var(--brand); color: #fff; }
+
+/* Repair suggestions: a valid code the user can adopt in one click */
+.repair-line { flex-wrap: wrap; color: var(--ink-soft); }
+.repair-chip {
+  border: 1px solid color-mix(in srgb, var(--brand) 30%, transparent);
+  background: var(--brand-soft); color: var(--brand-deep);
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  padding: 1px 7px; border-radius: 999px; cursor: pointer;
+}
+.repair-chip:hover { background: var(--brand); color: #fff; border-color: var(--brand); }
+
 @media (max-width: 900px) {
   /* In a column flex row, an inline-flex link stretches to fill the line and
      gains the row's extra height. A link is one line: cap it at that. */

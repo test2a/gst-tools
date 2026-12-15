@@ -500,6 +500,92 @@ test('the statutory portal export maps every tax head and folds joined UQCs', fu
 });
 
 // ---------------------------------------------------------------------------
+// Round off to a fixed number of decimals
+// ---------------------------------------------------------------------------
+
+test('round-off trims long decimals to two places', function () {
+  var r = row({ id: 'a', hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000.12345, camt: 90.005 });
+  var out = H.roundOff([r], 2);
+  assert.strictEqual(out.rows[0].txval, 1000.12);
+  // 90.005 is a hair under the half in binary; half-up on the written digit
+  // means 90.01, the same answer a person rounding on paper gives.
+  assert.strictEqual(out.rows[0].camt, 90.01);
+  assert.strictEqual(out.changed, 1);
+  // The input is not mutated; the result is new objects.
+  assert.strictEqual(r.txval, 1000.12345);
+  assert.strictEqual(r.camt, 90.005);
+  assert.notStrictEqual(out.rows[0], r);
+});
+
+test('round-off is half-up at the third decimal', function () {
+  var out = H.roundOff([row({ id: 'a', txval: 1.005 }), row({ id: 'b', txval: 2.675 })], 2);
+  assert.strictEqual(out.rows[0].txval, 1.01, '1.005 rounds up, not to 1.00 as toFixed would');
+  assert.strictEqual(out.rows[1].txval, 2.68, '2.675 rounds up, not to 2.67 as naive arithmetic would');
+  assert.strictEqual(out.changed, 2);
+});
+
+test('round-off never changes the rate or the code', function () {
+  var r = row({ id: 'a', hsn_sc: '84713010', desc: 'Laptop', uqc: 'NOS', qty: 3.333333, rt: 18, txval: 1000.5555, iamt: 180.9999 });
+  var out = H.roundOff([r], 2);
+  var got = out.rows[0];
+  assert.strictEqual(got.rt, r.rt, 'the rate is a fact of the supply');
+  assert.strictEqual(got.hsn_sc, r.hsn_sc);
+  assert.strictEqual(got.uqc, r.uqc);
+  assert.strictEqual(got.desc, r.desc);
+  assert.strictEqual(got.id, r.id);
+  assert.strictEqual(out.changed, 1);
+  assert.ok(out.detail[0].fields.every(function (f) { return f.field !== 'rt'; }), 'the rate is never reported as moved');
+  // Even a rate that carries more decimals than the places asked for stays put.
+  var odd = H.roundOff([row({ id: 'b', rt: 5.5555555, txval: 100 })], 2).rows[0];
+  assert.strictEqual(odd.rt, 5.5555555);
+});
+
+test('round-off is idempotent', function () {
+  var rows = [
+    row({ id: 'a', txval: 1000.12345, camt: 90.005 }),
+    row({ id: 'b', qty: 2.71828, iamt: 1.005, samt: 0.1 + 0.2 }),
+    row({ id: 'c', txval: 100 })
+  ];
+  var once = H.roundOff(rows, 2);
+  var twice = H.roundOff(once.rows, 2);
+  assert.strictEqual(twice.changed, 0, 'a second pass moves nothing');
+  assert.deepStrictEqual(twice.rows, once.rows);
+  assert.strictEqual(once.changed, 2, 'only the two dirty rows moved');
+});
+
+test('round-off reports what it moved', function () {
+  var clean = row({ id: 'clean', hsn_sc: '998314', uqc: 'NA', rt: 18, txval: 1000, camt: 90, samt: 90 });
+  var dirty = row({ id: 'dirty', hsn_sc: '84713010', uqc: 'NOS', rt: 18, qty: 1.23456, txval: 1000.5555, iamt: 180.0999 });
+  var out = H.roundOff([clean, dirty], 2);
+  assert.strictEqual(out.changed, 1, 'changed counts rows, not fields');
+  assert.strictEqual(out.detail.length, 1);
+  var d = out.detail[0];
+  assert.strictEqual(d.id, 'dirty');
+  assert.strictEqual(d.hsn_sc, '84713010');
+  var byField = {};
+  d.fields.forEach(function (f) { byField[f.field] = f; });
+  assert.deepStrictEqual(Object.keys(byField).sort(), ['iamt', 'qty', 'txval']);
+  assert.deepStrictEqual(byField.txval, { field: 'txval', was: 1000.5555, now: 1000.56 });
+  assert.deepStrictEqual(byField.qty, { field: 'qty', was: 1.23456, now: 1.23 });
+  assert.deepStrictEqual(byField.iamt, { field: 'iamt', was: 180.0999, now: 180.1 });
+});
+
+test('round-off leaves clean rows alone', function () {
+  var r = row({ id: 'a', hsn_sc: '998314', uqc: 'NA', rt: 18, qty: 1, txval: 1000.5, camt: 90.05, samt: 90.05, csamt: 0 });
+  var out = H.roundOff([r], 2);
+  assert.strictEqual(out.changed, 0);
+  assert.deepStrictEqual(out.detail, []);
+  assert.deepStrictEqual(out.rows[0], r);
+  // A float artefact (0.1 + 0.2 = 0.30000000000000004) is not a value to move:
+  // rounding it to 0.3 would be a display-only change well under 1e-9, and it
+  // must not count as a change either.
+  assert.ok(0.30000000000000004 > 0.3, 'the artefact is a hair above the clean value');
+  var f = H.roundOff([row({ id: 'f', txval: 0.1 + 0.2 })], 2);
+  assert.strictEqual(f.changed, 0);
+  assert.strictEqual(f.detail.length, 0);
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

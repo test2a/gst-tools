@@ -324,6 +324,129 @@
   // and the amount moved are reported so the change can be seen and undone.
   // Only the quantity and the money heads are flipped — the code, rate and
   // unit identify the bucket and must not change.
+  // ---------------------------------------------------------------------------
+  // Filter buckets
+  //
+  // The grid filter asks a different question from the checks: "show me the
+  // rows that are blank", "show me the ones whose code is too short", "show
+  // me the ones whose tax does not follow the rate". Each row can be in more
+  // than one bucket. These are derived from the same checkRow findings so a
+  // filter can never disagree with the red marks in the grid.
+  // ---------------------------------------------------------------------------
+  var FILTERS = {
+    all: { label: 'All rows', test: function () { return true; } },
+    blankHsn: {
+      label: 'Blank HSN',
+      test: function (row) { return !cleanCode(row.hsn_sc); }
+    },
+    shortHsn: {
+      label: 'HSN too short',
+      test: function (row, ctx) {
+        var code = cleanCode(row.hsn_sc);
+        if (!code || !ctx.requiredLength) return false;
+        return code.length < ctx.requiredLength;
+      }
+    },
+    unknownHsn: {
+      label: 'Wrong HSN (not in master)',
+      test: function (row) {
+        var code = cleanCode(row.hsn_sc);
+        return !!code && /^[0-9]+$/.test(code) && Masters.codeType(code) === null;
+      }
+    },
+    rateDiff: {
+      label: 'Rate difference',
+      test: function (row) { return rateCheck(row).severity !== 'ok'; }
+    },
+    duplicate: {
+      label: 'Repeated key',
+      test: function (row, ctx) { return !!(ctx.duplicateIds && ctx.duplicateIds[row.id]); }
+    },
+    blankUqc: {
+      label: 'Blank / invalid UQC',
+      test: function (row) {
+        var u = normalizeUqc(row.uqc);
+        return !u || !Masters.uqcValid(u) || (isServiceCode(row.hsn_sc) && u !== 'NA') || (!isServiceCode(row.hsn_sc) && u === 'NA');
+      }
+    },
+    errors: {
+      label: 'Errors only',
+      test: function (row, ctx) { var r = ctx.byId && ctx.byId[row.id]; return !!(r && r.severity === 'error'); }
+    },
+    problems: {
+      label: 'Errors + warnings',
+      test: function (row, ctx) { var r = ctx.byId && ctx.byId[row.id]; return !!(r && r.severity !== 'ok'); }
+    }
+  };
+
+  // Apply a filter to rows. `filter` is a FILTERS key ('all' for everything).
+  // Returns the visible rows; the caller keeps the master list.
+  function filterRows(rows, filter, options) {
+    options = options || {};
+    var ctx = { requiredLength: options.requiredLength || 0, duplicateIds: {}, byId: options.byId || null };
+    if (options.duplicateIds) options.duplicateIds.forEach(function (id) { ctx.duplicateIds[id] = true; });
+    var test = (FILTERS[filter] || FILTERS.all).test;
+    return rows.filter(function (row) { return test(row, ctx); });
+  }
+
+  // Count per filter, for the chips. Cheap enough to run on every render at
+  // the sizes this tool handles (a few thousand rows).
+  function filterCounts(rows, options) {
+    var out = {};
+    Object.keys(FILTERS).forEach(function (k) { out[k] = filterRows(rows, k, options).length; });
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Nearest valid HSN / SAC
+  //
+  // A short code (4 digits where 6 are needed) or a code the master has never
+  // had is not repaired by guessing: 8471 has eight 6-digit children and the
+  // right one depends on the goods. What the tool can do is offer the codes
+  // that DO exist around it, so the user picks instead of typing blind:
+  //
+  //   extend  a valid longer code under this one   8471 -> 847130, 847141…
+  //   parent  a valid shorter heading above it     84713010 -> 847130
+  //   sibling the next / previous valid code       12345678 -> nearby codes
+  //
+  // Only codes the master holds are returned, so anything chosen here is a
+  // code the portal accepts.
+  // ---------------------------------------------------------------------------
+  function repairOptions(code, requiredLength, limit) {
+    var c = cleanCode(code);
+    limit = limit || 8;
+    var out = { extend: [], parent: [], sibling: [] };
+    if (!/^[0-9]{2,8}$/.test(c)) return out;
+
+    // Longer codes under this one, preferring the required length.
+    var wanted = requiredLength || 0;
+    var under = Masters.codesUnder(c);
+    var exact = under.filter(function (x) { return x.length === wanted; });
+    out.extend = (exact.length ? exact : under).slice(0, limit);
+
+    // A parent that the master holds (truncate until it finds one).
+    for (var len = c.length - 2; len >= 2; len -= 2) {
+      var parent = c.slice(0, len);
+      if (Masters.codeType(parent) !== null) { out.parent.push(parent); break; }
+    }
+
+    // Siblings: walk the last digits up and down within the same heading.
+    if (out.extend.length === 0 && out.parent.length === 0) {
+      var head = c.slice(0, 4);
+      var found = [];
+      for (var d = 0; d <= 99 && found.length < limit; d++) {
+        [c.slice(0, 6) + pad2(d), c.slice(0, 4) + pad2(Number(c.slice(4, 6)) + d)].forEach(function (cand) {
+          if (found.length >= limit) return;
+          if (/^[0-9]+$/.test(cand) && Masters.codeType(cand) !== null && found.indexOf(cand) === -1) found.push(cand);
+        });
+      }
+      out.sibling = found;
+    }
+    return out;
+  }
+
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
   var FLIP_FIELDS = ['qty', 'txval', 'iamt', 'camt', 'samt', 'csamt'];
   function flipNegatives(rows) {
     var flipped = 0;
@@ -344,10 +467,71 @@
     return { rows: out, flipped: flipped, detail: detail };
   }
 
+  // Round the quantity and the money heads of every row to a fixed number of
+  // decimals (default two, the paisa the portal stores). The rate, the code,
+  // the unit and the description identify the supply and are never touched:
+  // rounding a rate would change the tax the row claims to be. The rounding is
+  // half-up on the decimal digit, not toFixed (which reads the binary value and
+  // turns 1.005 into 1.00); the epsilon lifts a value that sits a hair under
+  // the half so it rounds the way it was written.
+  var ROUND_FIELDS = ['qty', 'txval', 'iamt', 'camt', 'samt', 'csamt'];
+  var ROUND_TOL = 1e-9;
+
+  function roundTo(v, places) {
+    var factor = Math.pow(10, places);
+    return Math.round((v + Number.EPSILON) * factor) / factor;
+  }
+
+  // How many decimals a value carries as written: 2 for 90.005, 17 for
+  // 0.1 + 0.2 (0.30000000000000004). A value at or under `places` is already
+  // at precision and is never a change, which is what makes a second pass a
+  // no-op. An enormous number written in exponent form is treated as long.
+  function decimalsOf(v) {
+    var s = String(v);
+    var e = s.indexOf('e');
+    var exp = 0;
+    if (e !== -1) { exp = Number(s.slice(e + 1)) || 0; s = s.slice(0, e); }
+    var dot = s.indexOf('.');
+    var frac = dot === -1 ? 0 : s.length - dot - 1;
+    return Math.max(0, frac - exp);
+  }
+
+  function roundOff(rows, places) {
+    var dp = Math.round(Number(places));
+    if (!isFinite(dp)) dp = 2;
+    dp = Math.max(0, Math.min(4, dp));
+    var changed = 0;
+    var detail = [];
+    var out = (rows || []).map(function (row) {
+      var next = cloneRow(row);
+      var moved = [];
+      ROUND_FIELDS.forEach(function (f) {
+        var v = next[f];
+        // A blank or a non-finite value is not a number to round; leave it as
+        // the user typed it so the check still reports it.
+        if (typeof v !== 'number' || !isFinite(v)) return;
+        // A value already written at this precision rounds to itself. Deciding
+        // that here, on the digits as typed, keeps "0.30000000000000004"
+        // (0.1+0.2) out of the change report and keeps the second pass a no-op.
+        // The tolerance is 1e-9 for every field, at every precision (a value
+        // 1e-9 off its rounding is reported); it is not scaled by the value.
+        if (decimalsOf(v) <= dp || Math.abs(roundTo(v, dp) - v) <= ROUND_TOL) return;
+        var now = roundTo(v, dp);
+        next[f] = now;
+        moved.push({ field: f, was: v, now: now });
+      });
+      if (moved.length) {
+        changed += 1;
+        detail.push({ id: row.id, hsn_sc: row.hsn_sc, fields: moved });
+      }
+      return next;
+    });
+    return { rows: out, changed: changed, detail: detail };
+  }
+
   // A row's findings, each with a severity, a field to highlight and a
   // sentence the user can act on.
-  function checkRow(row, options) {
-    options = options || {};
+  function checkRow(row, options) {    options = options || {};
     var required = options.requiredLength; // 0 | 4 | 6, from the turnover
     var issues = [];
     function add(field, code, severity, message) {
@@ -805,15 +989,31 @@
     return next;
   }
 
-  // Combine rows that share HSN + UQC + rate. This is the portal's own rule:
-  // one line per key. Quantity and every amount add; a description is kept
-  // from the first row that has one.
-  function combineRows(rows, key) {
+  // Combine rows on the portal key (HSN + UQC + rate) and, optionally, the
+  // description.
+  //
+  //   mode 'desc'    only rows whose descriptions match combine — two blank
+  //                  descriptions are a match; a blank and a filled one are
+  //                  not.
+  //   mode 'ignore'  description is not part of the key; the first non-blank
+  //                  description is kept for the combined row.
+  //
+  // UQC is always part of the key: the portal holds "SET" and "NOS" of the
+  // same code as separate lines and adding them would mix quantities in two
+  // different units. The rate is always part of the key too: two rows at 5%
+  // and 18% are different supplies and are never added together. Two rows of the same
+  // code and description at 5% and 18% are different supplies and are never
+  // added together; the portal holds them as separate lines and so does this.
+  function combineRows(rows, key, mode) {
+    mode = mode || 'desc';
     var byKey = new Map();
     var order = [];
     var removed = 0;
     rows.forEach(function (r) {
-      var k = key || rowKey(r);
+      var k;
+      if (key) k = key;
+      else if (mode === 'ignore') k = rowKey(r);
+      else k = rowKey(r) + '|' + cleanText(r.desc).toUpperCase();
       if (!byKey.has(k)) { byKey.set(k, [r]); order.push(k); }
       else byKey.get(k).push(r);
     });
@@ -1002,6 +1202,7 @@
     fixRow: fixRow,
     autoFix: autoFix,
     flipNegatives: flipNegatives,
+    roundOff: roundOff,
     checkRow: checkRow,
     normalizeRow: normalizeRow,
     rowsFromDocument: rowsFromDocument,
@@ -1016,6 +1217,10 @@
     duplicateRow: duplicateRow,
     moveRow: moveRow,
     combineRows: combineRows,
+    FILTERS: FILTERS,
+    filterRows: filterRows,
+    filterCounts: filterCounts,
+    repairOptions: repairOptions,
     splitRow: splitRow,
     totals: totals,
     validate: validate,

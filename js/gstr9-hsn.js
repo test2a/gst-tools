@@ -613,17 +613,16 @@
       if (Masters.codeType(parent) !== null) { out.parent.push(parent); break; }
     }
 
-    // Siblings: walk the last digits up and down within the same heading.
-    if (out.extend.length === 0 && out.parent.length === 0) {
+    // Siblings: the valid codes under the same 4-digit heading, same length
+    // first. Offered whenever there is no longer code under this one — a
+    // mistyped 6-digit service code (996591) has no children, but 996511,
+    // 996512… are valid codes under 9965.
+    if (out.extend.length === 0) {
       var head = c.slice(0, 4);
-      var found = [];
-      for (var d = 0; d <= 99 && found.length < limit; d++) {
-        [c.slice(0, 6) + pad2(d), c.slice(0, 4) + pad2(Number(c.slice(4, 6)) + d)].forEach(function (cand) {
-          if (found.length >= limit) return;
-          if (/^[0-9]+$/.test(cand) && Masters.codeType(cand) !== null && found.indexOf(cand) === -1) found.push(cand);
-        });
-      }
-      out.sibling = found;
+      var all = Masters.codesUnder(head);
+      var sameLen = all.filter(function (x) { return x.length === c.length && x !== c; });
+      var pool = sameLen.length ? sameLen : all.filter(function (x) { return x !== c; });
+      out.sibling = pool.slice(0, limit);
     }
     return out;
   }

@@ -374,12 +374,13 @@
     var needs = res.issues.some(function (i) { return i.code === 'hsn-short' || i.code === 'hsn-unknown'; });
     if (!needs) return '';
     var opts = H.repairOptions(row.hsn_sc, validateOptions().requiredLength, 6);
-    var list = opts.extend.length ? opts.extend : opts.parent;
+    var list = opts.extend.length ? opts.extend : (opts.sibling.length ? opts.sibling : opts.parent);
     if (!list.length) {
       return '<span class="issue-line faint">No valid code under this one — it is not a heading the master knows.</span>';
     }
-    var label = opts.extend.length ? 'Valid ' + (validateOptions().requiredLength || '') + '-digit codes under ' + esc(row.hsn_sc) + ':'
-      : 'This parent code exists:';
+    var label = opts.extend.length
+      ? 'Valid ' + (validateOptions().requiredLength || '') + '-digit codes under ' + esc(row.hsn_sc) + ':'
+      : (opts.sibling.length ? 'Valid codes under the same heading:' : 'This parent code exists:');
     return '<span class="issue-line repair-line">' + esc(label) +
       list.map(function (code) {
         return '<button class="repair-chip" data-action="use-hsn" data-id="' + attr(row.id) + '" data-code="' + attr(code) + '" title="Replace the code with ' + attr(code) + '">' + esc(code) + '</button>';

@@ -35,10 +35,23 @@ test('HSN/SAC master answers goods, services and unknown codes', function () {
   assert.strictEqual(M.codeType('0101'), 'goods');
   assert.strictEqual(M.codeType('998314'), 'services');
   assert.strictEqual(M.codeType('9983'), 'services');
-  assert.strictEqual(M.codeType('9999999999'), 'services', 'any 99 code is a service code');
+  // A 99 code is a service only when the master actually holds it. 996591
+  // starts with 99 but is not in the list, and the portal rejects it.
+  assert.strictEqual(M.codeType('996591'), null, '996591 is not in the master');
+  assert.strictEqual(M.codeType('9999999999'), null, 'starting 99 does not make a code valid');
   assert.strictEqual(M.codeType('123456'), null, 'a code the master never had is unknown');
   assert.strictEqual(M.codeType(''), null);
   assert.ok(M.codeCount > 20000, 'the master carries the full portal list');
+});
+
+test('an unknown service code is flagged as wrong HSN, and offers valid codes under its heading', function () {
+  var r = H.checkRow(row({ hsn_sc: '996591', uqc: 'NA', rt: 18, txval: 50, iamt: 9 }));
+  assert.strictEqual(r.severity, 'error');
+  assert.ok(r.issues.some(function (i) { return i.code === 'hsn-unknown'; }));
+  var opts = H.repairOptions('996591', 6);
+  assert.ok(opts.parent.indexOf('9965') !== -1);
+  assert.ok(opts.sibling.length > 0 && opts.sibling.every(function (c) { return M.isValidCode(c); }),
+    'valid 6-digit codes under the 9965 heading are offered');
 });
 
 test('UQC master: all 46 portal codes including NA and OTH, and a spreadsheet alias folds', function () {

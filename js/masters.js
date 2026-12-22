@@ -2945,13 +2945,13 @@
 
   // Which list a code belongs to: 'goods' for an HSN code, 'services' for a
   // service accounting code, or null when the master has never heard of it.
+  // The master is the only authority: a code that merely starts with 99 is
+  // not a service unless the list actually holds it (996591 is not, and the
+  // portal rejects it).
   function codeType(code) {
     var c = String(code === undefined || code === null ? '' : code).replace(/\s+/g, '');
     if (!c) return null;
-    var t = HSN_MAP.get(c);
-    if (t) return t;
-    if (/^99/.test(c)) return 'services';
-    return null;
+    return HSN_MAP.get(c) || null;
   }
 
   // Is the code itself in the master (exact string, after removing spaces)?
@@ -2959,15 +2959,16 @@
     return codeType(code) !== null;
   }
 
-  // The minimum length the master knows for a goods code at or under the
-  // statutory requirement. Used when a pasted 4-digit code is not in the
-  // list as written: it says which longer codes do exist, if any.
+  // The minimum length the master knows for a code at or under the statutory
+  // requirement. Used when a pasted 4-digit code is not in the list as written:
+  // it says which longer codes do exist, if any. Both goods and services are
+  // returned (a 9965 heading has service children, a 7308 heading goods).
   function codesUnder(code) {
     var c = String(code === undefined || code === null ? '' : code).replace(/\s+/g, '');
     if (!/^[0-9]+$/.test(c)) return [];
     var out = [];
     HSN_MAP.forEach(function (t, known) {
-      if (t === 'goods' && known.length > c.length && known.indexOf(c) === 0) out.push(known);
+      if (known.length > c.length && known.indexOf(c) === 0) out.push(known);
     });
     return out.slice(0, 200);
   }

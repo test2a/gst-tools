@@ -584,6 +584,27 @@
 
   // Round quantity and every money head to two decimals, as the portal holds
   // them. The rate is never touched.
+  // Infer the rate on rows that carry tax but a 0 rate: reverse-calculate the
+  // implied rate, snap it to the nearest valid GST slab, and re-cost the tax
+  // heads at that slab.
+  function inferRates() {
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to check'); return; }
+    var out = H.inferRates(rows);
+    if (!out.fixed) {
+      if (out.skipped.length) toast(out.skipped.length + ' ' + plural(out.skipped.length, 'row') + ' could not be matched to a valid GST rate');
+      else toast('No rows have tax with a 0 rate');
+      return;
+    }
+    pushUndo('infer 0 rates');
+    setRows(out.rows);
+    commit('');
+    var msg = 'Set rate on ' + out.fixed + ' ' + plural(out.fixed, 'row') + ' from their tax';
+    if (out.snapped) msg += ' · ' + out.snapped + ' snapped to the nearest valid rate';
+    if (out.skipped.length) msg += ' · ' + out.skipped.length + ' left alone (not near a valid rate)';
+    toast(msg);
+  }
+
   function roundOff() {
     var rows = currentRows();
     if (!rows.length) { toast('No rows to round'); return; }
@@ -905,6 +926,8 @@
         fixRows();
       } else if (action === 'round-off') {
         roundOff();
+      } else if (action === 'infer-rates') {
+        inferRates();
       } else if (action === 'flip-negatives') {
         flipNegatives();
       } else if (action === 'sort') {

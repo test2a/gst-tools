@@ -346,6 +346,121 @@
     return { rows: out, fixed: fixed, skipped: skipped, totalMoved: round2(totalMoved), details: details };
   }
 
+  // ---------------------------------------------------------------------------
+  // Infer a missing rate from the tax
+  //
+  // Some exports (the inward HSN sheet especially) carry the tax but leave the
+  // rate column at 0 or blank. The tax itself says what the rate was:
+  //
+  //     implied = (IGST + CGST + SGST) / taxable × 100
+  //
+  // Only the rates that exist in GST law are accepted. An implied 17% or 19.2%
+  // is 18% with a rounding slip, so the rate is snapped to the nearest valid
+  // slab and the tax heads are then rewritten at that slab:
+  //
+  //   IGST only      IGST = taxable × rate/100
+  //   CGST/SGST only CGST = SGST = taxable × rate/200
+  //   both           the inter-state / intra-state split is kept (from the
+  //                  implied rate), then each part is re-costed at the slab
+  //
+  // A row already carrying a rate is never touched, nor a row with no tax
+  // (nil / exempt). A row whose implied rate is nowhere near a slab (say
+  // 60% from a mistyped tax) is left alone and reported, rather than forced
+  // into a rate the data does not support.
+  // ---------------------------------------------------------------------------
+  var VALID_GST_RATES = [0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28, 40];
+
+  function impliedRate(row) {
+    var txval = numOr0(row.txval);
+    var tax = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
+    if (!(txval > 0) || !(tax > 0)) return null;
+    return tax / txval * 100;
+  }
+
+  function nearestValidRate(rate) {
+    var best = null;
+    var bestDiff = Infinity;
+    VALID_GST_RATES.forEach(function (r) {
+      var d = Math.abs(r - rate);
+      if (d < bestDiff - 1e-9) { bestDiff = d; best = r; }
+    });
+    return best;
+  }
+
+  // Snap an implied rate to a valid slab. Returns null when the implied rate is
+  // too far from any slab to be a rounding slip (20% of the slab, or 2 points,
+  // whichever is larger — 17 -> 18 and 19.2 -> 18 pass; 60 -> 40 does not).
+  function snapRate(implied) {
+    if (!(implied > 0)) return null;
+    var best = nearestValidRate(implied);
+    if (best === null) return null;
+    var tolerance = Math.max(2, best * 0.2);
+    return Math.abs(implied - best) <= tolerance + 1e-9 ? best : null;
+  }
+
+  // Infer and set the rate on rows that have tax but no rate. Returns the new
+  // rows plus what happened per row.
+  function inferRates(rows) {
+    var out = [];
+    var fixed = 0;
+    var snapped = 0;
+    var skipped = [];
+    var details = [];
+    (rows || []).forEach(function (row) {
+      var next = cloneRow(row);
+      var rate = cleanRate(next.rt);
+      var tax = numOr0(next.iamt) + numOr0(next.camt) + numOr0(next.samt);
+      // Only a missing rate with tax present is a candidate.
+      if (rate > 0 || !(tax > 0)) { out.push(next); return; }
+      var implied = impliedRate(next);
+      if (implied === null) {
+        skipped.push({ id: row.id, hsn_sc: row.hsn_sc, reason: 'no taxable value to divide by' });
+        out.push(next); return;
+      }
+      var target = snapRate(implied);
+      if (target === null) {
+        skipped.push({ id: row.id, hsn_sc: row.hsn_sc, implied: round2(implied), reason: 'implied ' + round2(implied) + '% is not near a valid GST rate' });
+        out.push(next); return;
+      }
+      var txval = round2(numOr0(next.txval));
+      var igst = numOr0(next.iamt);
+      var cg = numOr0(next.camt);
+      var sg = numOr0(next.samt);
+      var hasIgst = igst !== 0;
+      var hasCg = cg !== 0 || sg !== 0;
+      var before = { rt: rate, iamt: round2(igst), camt: round2(cg), samt: round2(sg) };
+
+      next.rt = target;
+      if (hasIgst && !hasCg) {
+        next.iamt = round2(txval * target / 100);
+        next.camt = 0; next.samt = 0;
+      } else if (!hasIgst && hasCg) {
+        next.camt = round2(txval * target / 200);
+        next.samt = round2(txval * target / 200);
+        next.iamt = 0;
+      } else {
+        // Mixed: keep the split of taxable between inter-state and intra-state
+        // as the original tax implied, then re-cost each part at the slab.
+        var interTaxable = igst / (implied / 100);
+        if (!(interTaxable >= 0)) interTaxable = 0;
+        if (interTaxable > txval) interTaxable = txval;
+        var intraTaxable = txval - interTaxable;
+        next.iamt = round2(interTaxable * target / 100);
+        next.camt = round2(intraTaxable * target / 200);
+        next.samt = round2(intraTaxable * target / 200);
+      }
+      fixed += 1;
+      if (Math.abs(implied - target) > 0.05) snapped += 1;
+      details.push({
+        id: row.id, hsn_sc: row.hsn_sc, uqc: row.uqc,
+        implied: round2(implied), rate: target, was: before,
+        now: { rt: target, iamt: next.iamt, camt: next.camt, samt: next.samt }
+      });
+      out.push(next);
+    });
+    return { rows: out, fixed: fixed, snapped: snapped, skipped: skipped, details: details };
+  }
+
   // Turn negative amounts positive. Credit notes and returns legitimately
   // carry negative rows, so this is a user choice, never automatic; the count
   // and the amount moved are reported so the change can be seen and undone.
@@ -384,6 +499,14 @@
     rateDiff: {
       label: 'Rate difference',
       test: function (row) { return rateCheck(row).severity !== 'ok'; }
+    },
+    zeroRate: {
+      label: '0 rate with tax',
+      test: function (row) {
+        var rate = cleanRate(row.rt);
+        var tax = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
+        return !(rate > 0) && tax > 0;
+      }
     },
     duplicate: {
       label: 'Repeated key',
@@ -617,6 +740,13 @@
       add(rc.mode === 'mixed' ? 'camt' : (rc.mode === 'igst' ? 'iamt' : 'camt'), 'rate', 'error', rc.failures.join(' '));
     } else if (rc.severity === 'warning') {
       add('rt', 'rate-warning', 'warning', rc.failures.join(' '));
+    } else if (!(cleanRate(row.rt) > 0)) {
+      // A 0 rate with tax on it: the rate was left out, not nil-rated. The
+      // implied rate can be worked out from the tax (Infer 0 rates from tax).
+      var taxHere = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
+      if (numOr0(row.txval) > 0 && taxHere > 0) {
+        add('rt', 'rate-zero-tax', 'warning', 'Rate is 0 but tax is present (implied ' + round2(taxHere / numOr0(row.txval) * 100) + '%). Use "Infer 0 rates from tax".');
+      }
     }
 
     // 5. Negative amounts that are not all-negative (a sign error in a total)
@@ -1273,6 +1403,10 @@
     autoFix: autoFix,
     flipNegatives: flipNegatives,
     roundOff: roundOff,
+    inferRates: inferRates,
+    impliedRate: impliedRate,
+    snapRate: snapRate,
+    VALID_GST_RATES: VALID_GST_RATES,
     checkRow: checkRow,
     normalizeRow: normalizeRow,
     rowsFromDocument: rowsFromDocument,

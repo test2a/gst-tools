@@ -683,6 +683,87 @@ test('a column that looks like a field but did not map is still reported', funct
 });
 
 // ---------------------------------------------------------------------------
+// Infer a missing rate from the tax
+// ---------------------------------------------------------------------------
+
+test('a 0 rate with tax is inferred from the tax and the heads re-costed', function () {
+  var rows = H.withIds([
+    row({ id: 'a', hsn_sc: '39172390', uqc: 'SET', rt: 0, txval: 57980, iamt: 8300.88, camt: 1067.76, samt: 1067.76 }),
+    row({ id: 'b', hsn_sc: '32149090', uqc: 'NOS', rt: 0, txval: 3259, camt: 293.31, samt: 293.31 }),
+    row({ id: 'c', hsn_sc: '39172390', uqc: 'SET', rt: 0, txval: 66460.64, iamt: 11962.92 })
+  ], 1);
+  var out = H.inferRates(rows);
+  assert.strictEqual(out.fixed, 3);
+  assert.strictEqual(out.snapped, 0);
+  assert.strictEqual(out.rows[0].rt, 18);
+  assert.strictEqual(out.rows[0].iamt, 8300.88);
+  assert.strictEqual(out.rows[0].camt, 1067.76);
+  assert.strictEqual(out.rows[1].rt, 18);
+  assert.strictEqual(out.rows[1].camt, 293.31);
+  assert.strictEqual(out.rows[1].iamt, 0);
+  assert.strictEqual(out.rows[2].rt, 18);
+  assert.strictEqual(out.rows[2].iamt, 11962.92);
+  var v = H.validate(out.rows, { requiredLength: 0 });
+  assert.strictEqual(v.results.filter(function (r) { return r.issues.some(function (i) { return i.code === 'rate'; }); }).length, 0);
+});
+
+test('an implied rate snaps to the nearest valid GST slab and the tax is rewritten', function () {
+  // 17% -> 18%, IGST-only
+  var igst = H.inferRates([row({ id: 'i', hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 1000, iamt: 170 })]);
+  assert.strictEqual(igst.rows[0].rt, 18);
+  assert.strictEqual(igst.rows[0].iamt, 180);
+  assert.strictEqual(igst.snapped, 1);
+  // 19.2% -> 18%, CGST/SGST-only
+  var intra = H.inferRates([row({ id: 'j', hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 1000, camt: 96, samt: 96 })]);
+  assert.strictEqual(intra.rows[0].rt, 18);
+  assert.strictEqual(intra.rows[0].camt, 90);
+  assert.strictEqual(intra.rows[0].samt, 90);
+  assert.strictEqual(H.snapRate(17), 18);
+  assert.strictEqual(H.snapRate(19.2), 18);
+  assert.strictEqual(H.snapRate(6.5), 7.5);
+});
+
+test('a mixed row keeps its inter / intra split when the rate is inferred', function () {
+  // 17% row: IGST 85 on 500 inter-state, CGST/SGST 42.50 each on 500 intra.
+  var rows = H.withIds([row({ id: 'm', hsn_sc: '73069090', uqc: 'KGS', rt: 0, txval: 1000, iamt: 85, camt: 42.5, samt: 42.5 })], 1);
+  var out = H.inferRates(rows);
+  assert.strictEqual(out.rows[0].rt, 18);
+  assert.strictEqual(out.rows[0].iamt, 90, 'inter-state half re-costed at 18%');
+  assert.strictEqual(out.rows[0].camt, 45, 'intra-state half re-costed at 9%');
+  assert.strictEqual(out.rows[0].samt, 45);
+});
+
+test('rows with a rate already, or no tax, are left alone', function () {
+  var rows = H.withIds([
+    row({ id: 'a', hsn_sc: '7308', uqc: 'SET', rt: 18, txval: 1000, iamt: 180 }),
+    row({ id: 'b', hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 1000 }),
+    row({ id: 'c', hsn_sc: '7308', uqc: 'SET', rt: 5, txval: 1000, camt: 25, samt: 25 })
+  ], 1);
+  var out = H.inferRates(rows);
+  assert.strictEqual(out.fixed, 0);
+  assert.strictEqual(out.rows[0].rt, 18);
+  assert.strictEqual(out.rows[1].rt, 0);
+  assert.strictEqual(out.rows[2].rt, 5);
+});
+
+test('a tax far from any valid GST rate is skipped and reported, not forced', function () {
+  // 54% is not a rounding slip from 40%.
+  var out = H.inferRates([row({ id: 'x', hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 1000, iamt: 500, camt: 20, samt: 20 })]);
+  assert.strictEqual(out.fixed, 0);
+  assert.strictEqual(out.skipped.length, 1);
+  assert.strictEqual(out.rows[0].rt, 0);
+  assert.ok(/not near a valid GST rate/.test(out.skipped[0].reason));
+});
+
+test('a 5% inward row with a mixed split is inferred at 5%', function () {
+  var out = H.inferRates([row({ id: 'p', hsn_sc: '84139140', uqc: 'SET', rt: 0, txval: 500785.12, iamt: 24205.91, camt: 416.68, samt: 416.68 })]);
+  assert.strictEqual(out.rows[0].rt, 5);
+  assert.strictEqual(out.rows[0].iamt, 24205.9);
+  assert.strictEqual(out.rows[0].camt, 416.68);
+  assert.strictEqual(out.rows[0].samt, 416.68);
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

@@ -605,8 +605,19 @@
     toast(msg);
   }
 
-  function roundOff() {
+  // Trim descriptions longer than the portal limit (30 characters) to fit.
+  function truncateDesc() {
     var rows = currentRows();
+    if (!rows.length) { toast('No rows to trim'); return; }
+    var out = H.truncateDescriptions(rows, H.DESC_MAX);
+    if (!out.changed) { toast('Every description is already within ' + H.DESC_MAX + ' characters'); return; }
+    pushUndo('truncate descriptions');
+    setRows(out.rows);
+    commit('');
+    toast('Trimmed ' + out.changed + ' ' + plural(out.changed, 'description') + ' to ' + H.DESC_MAX + ' characters');
+  }
+
+  function roundOff() {    var rows = currentRows();
     if (!rows.length) { toast('No rows to round'); return; }
     var probe = H.roundOff(rows, 2);
     if (!probe.changed) { toast('Every row is already at 2 decimals'); return; }
@@ -928,6 +939,8 @@
         roundOff();
       } else if (action === 'infer-rates') {
         inferRates();
+      } else if (action === 'truncate-desc') {
+        truncateDesc();
       } else if (action === 'flip-negatives') {
         flipNegatives();
       } else if (action === 'sort') {

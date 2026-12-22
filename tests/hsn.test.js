@@ -764,6 +764,49 @@ test('a 5% inward row with a mixed split is inferred at 5%', function () {
 });
 
 // ---------------------------------------------------------------------------
+// Description length
+// ---------------------------------------------------------------------------
+
+test('a description longer than 30 characters is flagged', function () {
+  var long = 'Products Suitable For Use As Glues Or Adhesives Put Up For Retail Sale';
+  var r = H.checkRow(row({ hsn_sc: '7308', uqc: 'KGS', rt: 18, txval: 100, iamt: 18, desc: long }));
+  assert.ok(r.issues.some(function (i) { return i.code === 'desc-long' && i.field === 'desc'; }));
+  var ok = H.checkRow(row({ hsn_sc: '7308', uqc: 'KGS', rt: 18, txval: 100, iamt: 18, desc: 'x'.repeat(30) }));
+  assert.ok(!ok.issues.some(function (i) { return i.code === 'desc-long'; }));
+});
+
+test('truncate descriptions cuts only the long ones and touches nothing else', function () {
+  var long = 'Products Suitable For Use As Glues Or Adhesives';
+  var rows = H.withIds([
+    row({ id: 'a', hsn_sc: '35061000', uqc: 'MLT', rt: 18, txval: 100, iamt: 18, desc: long }),
+    row({ id: 'b', hsn_sc: '7308', uqc: 'KGS', rt: 18, txval: 200, iamt: 36, desc: 'Short pipe' }),
+    row({ id: 'c', hsn_sc: '7308', uqc: 'KGS', rt: 18, txval: 300, iamt: 54, desc: '' })
+  ], 1);
+  var out = H.truncateDescriptions(rows, 30);
+  assert.strictEqual(out.changed, 1);
+  assert.strictEqual(out.rows[0].desc.length, 30);
+  assert.strictEqual(out.rows[0].desc, long.slice(0, 30));
+  assert.strictEqual(out.rows[0].txval, 100, 'money untouched');
+  assert.strictEqual(out.rows[0].rt, 18, 'rate untouched');
+  assert.strictEqual(out.rows[1].desc, 'Short pipe');
+  assert.strictEqual(out.rows[2].desc, '');
+  assert.strictEqual(out.detail.length, 1);
+  assert.strictEqual(out.detail[0].now.length, 30);
+  // idempotent
+  assert.strictEqual(H.truncateDescriptions(out.rows, 30).changed, 0);
+});
+
+test('the long-description filter finds the rows', function () {
+  var rows = H.withIds([
+    row({ id: 'a', desc: 'x'.repeat(31) }),
+    row({ id: 'b', desc: 'x'.repeat(30) })
+  ], 1);
+  var found = H.filterRows(rows, 'longDesc', { requiredLength: 0 });
+  assert.strictEqual(found.length, 1);
+  assert.strictEqual(found[0].id, 'a');
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

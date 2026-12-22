@@ -461,6 +461,35 @@
     return { rows: out, fixed: fixed, snapped: snapped, skipped: skipped, details: details };
   }
 
+  // ---------------------------------------------------------------------------
+  // Description length
+  //
+  // The portal's HSN summary holds a short description; a longer one is cut
+  // to 30 characters. The check flags a longer description, and the one-click
+  // action trims the tail to fit. Only the description is touched.
+  // ---------------------------------------------------------------------------
+  var DESC_MAX = 30;
+
+  function truncateDescriptions(rows, maxLength) {
+    var max = Math.max(0, Math.round(Number(maxLength) || DESC_MAX));
+    var changed = 0;
+    var detail = [];
+    var out = (rows || []).map(function (row) {
+      var next = cloneRow(row);
+      var was = cleanText(next.desc);
+      if (was.length > max) {
+        // Cut to the limit and drop a space left at the cut, so the stored
+        // description does not end in a gap.
+        var now = was.slice(0, max).replace(/\s+$/, '');
+        next.desc = now;
+        changed += 1;
+        detail.push({ id: row.id, hsn_sc: row.hsn_sc, was: was, now: now });
+      }
+      return next;
+    });
+    return { rows: out, changed: changed, detail: detail };
+  }
+
   // Turn negative amounts positive. Credit notes and returns legitimately
   // carry negative rows, so this is a user choice, never automatic; the count
   // and the amount moved are reported so the change can be seen and undone.
@@ -507,6 +536,10 @@
         var tax = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
         return !(rate > 0) && tax > 0;
       }
+    },
+    longDesc: {
+      label: 'Description > ' + DESC_MAX,
+      test: function (row) { return cleanText(row.desc).length > DESC_MAX; }
     },
     duplicate: {
       label: 'Repeated key',
@@ -732,6 +765,12 @@
     var qtyGiven = row.qty !== undefined && row.qty !== null && String(row.qty).trim() !== '';
     if (service && qtyGiven && qty !== 0) {
       add('qty', 'qty-service', 'warning', 'A service row should carry no quantity.');
+    }
+
+    // 3b. Description length: the portal holds a 30-character description.
+    var descText = cleanText(row.desc);
+    if (descText.length > DESC_MAX) {
+      add('desc', 'desc-long', 'warning', 'Description is ' + descText.length + ' characters; the limit is ' + DESC_MAX + '. Use "Truncate descriptions to ' + DESC_MAX + '".');
     }
 
     // 4. Rate and tax
@@ -1407,6 +1446,8 @@
     impliedRate: impliedRate,
     snapRate: snapRate,
     VALID_GST_RATES: VALID_GST_RATES,
+    truncateDescriptions: truncateDescriptions,
+    DESC_MAX: DESC_MAX,
     checkRow: checkRow,
     normalizeRow: normalizeRow,
     rowsFromDocument: rowsFromDocument,

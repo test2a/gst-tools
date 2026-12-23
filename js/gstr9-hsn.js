@@ -631,8 +631,10 @@
     var exact = under.filter(function (x) { return x.length === wanted; });
     out.extend = (exact.length ? exact : under).slice(0, limit);
 
-    // A parent that the master holds (truncate until it finds one).
-    for (var len = c.length - 2; len >= 2; len -= 2) {
+    // A parent that the master holds (truncate until it finds one). Only a
+    // heading (4 digits or more) is offered: a 2-digit chapter such as "12"
+    // is too coarse to stand in for a wrong 6-digit code.
+    for (var len = c.length - 2; len >= 4; len -= 2) {
       var parent = c.slice(0, len);
       if (Masters.codeType(parent) !== null) { out.parent.push(parent); break; }
     }
@@ -649,6 +651,44 @@
       out.sibling = pool.slice(0, limit);
     }
     return out;
+  }
+
+  // The first valid code offered for a wrong or short HSN, in the same order
+  // as the repair chips: longer codes under it, then siblings under the same
+  // heading, then the parent heading. Null when the master has nothing near.
+  function firstRepair(code, requiredLength) {
+    var opts = repairOptions(code, requiredLength, 6);
+    if (opts.extend.length) return opts.extend[0];
+    if (opts.sibling.length) return opts.sibling[0];
+    if (opts.parent.length) return opts.parent[0];
+    return null;
+  }
+
+  // One-click auto repair: every row flagged for a wrong or short HSN takes
+  // the first valid option the master offers, without asking. Rows with no
+  // candidate (or a valid code) are left alone and reported.
+  function autoRepairHsn(rows, options) {
+    options = options || {};
+    var requiredLength = options.requiredLength || 0;
+    var out = [];
+    var fixed = 0;
+    var detail = [];
+    var skipped = [];
+    (rows || []).forEach(function (row) {
+      var check = checkRow(row, { requiredLength: requiredLength });
+      var wrong = check.issues.some(function (i) {
+        return i.code === 'hsn-short' || i.code === 'hsn-unknown' || i.code === 'hsn-length';
+      });
+      if (!wrong) { out.push(row); return; }
+      var pick = firstRepair(row.hsn_sc, requiredLength);
+      if (!pick) { skipped.push({ id: row.id, hsn_sc: row.hsn_sc }); out.push(row); return; }
+      var next = cloneRow(row);
+      next.hsn_sc = pick;
+      out.push(next);
+      fixed += 1;
+      detail.push({ id: row.id, was: row.hsn_sc, now: pick });
+    });
+    return { rows: out, fixed: fixed, skipped: skipped, detail: detail };
   }
 
   function pad2(n) { return String(n).padStart(2, '0'); }
@@ -1496,6 +1536,8 @@
     filterRows: filterRows,
     filterCounts: filterCounts,
     repairOptions: repairOptions,
+    firstRepair: firstRepair,
+    autoRepairHsn: autoRepairHsn,
     splitRow: splitRow,
     totals: totals,
     validate: validate,

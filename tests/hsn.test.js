@@ -854,6 +854,44 @@ test('a chapter 01-10 code that lost its leading zero is restored from the maste
 });
 
 // ---------------------------------------------------------------------------
+// Auto-repair wrong HSN (first valid option)
+// ---------------------------------------------------------------------------
+
+test('auto-fix sets a wrong or short HSN to the first valid option', function () {
+  var rows = H.withIds([
+    row({ id: 'a', hsn_sc: '996591', uqc: 'NA', rt: 18, txval: 50, iamt: 9 }),     // unknown service
+    row({ id: 'b', hsn_sc: '8471', uqc: 'NOS', rt: 18, txval: 100, iamt: 18 }),     // short (6 needed)
+    row({ id: 'c', hsn_sc: '7308', uqc: 'KGS', rt: 18, txval: 100, iamt: 18 })      // valid 4-digit (no turnover)
+  ], 1);
+  var out = H.autoRepairHsn(rows, { requiredLength: 6 });
+  assert.strictEqual(out.fixed, 3, 'all three are flagged wrong or short at 6 digits');
+  // inspect the candidates chosen
+  var byId = {};
+  out.rows.forEach(function (r) { byId[r.id] = r; });
+  assert.strictEqual(byId.a.hsn_sc, H.repairOptions('996591', 6).sibling[0]);
+  assert.strictEqual(M.isValidCode(byId.a.hsn_sc), true);
+  assert.strictEqual(byId.b.hsn_sc, H.repairOptions('8471', 6).extend[0]);
+  assert.strictEqual(M.isValidCode(byId.b.hsn_sc), true);
+  assert.strictEqual(byId.c.hsn_sc, H.repairOptions('7308', 6).extend[0]);
+  // no HSN error remains on the fixed rows
+  assert.ok(!H.checkRow(byId.a, { requiredLength: 6 }).issues.some(function (i) { return i.code === 'hsn-unknown'; }));
+  assert.ok(!H.checkRow(byId.b, { requiredLength: 6 }).issues.some(function (i) { return i.code === 'hsn-short'; }));
+  assert.ok(!H.checkRow(byId.c, { requiredLength: 6 }).issues.some(function (i) { return i.code === 'hsn-short'; }));
+});
+
+test('auto-fix leaves valid rows alone and skips a code with no nearby option', function () {
+  var rows = H.withIds([
+    row({ id: 'ok', hsn_sc: '73089090', uqc: 'KGS', rt: 18, txval: 100, iamt: 18 }),
+    row({ id: 'bad', hsn_sc: '123456', uqc: 'SET', rt: 18, txval: 100, iamt: 18 })
+  ], 1);
+  var out = H.autoRepairHsn(rows, { requiredLength: 6 });
+  assert.strictEqual(out.fixed, 0);
+  assert.strictEqual(out.skipped.length, 1);
+  assert.strictEqual(out.rows[0].hsn_sc, '73089090');
+  assert.strictEqual(out.rows[1].hsn_sc, '123456', 'no parent chapter is forced on it');
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

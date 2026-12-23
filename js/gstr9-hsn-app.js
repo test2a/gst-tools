@@ -618,6 +618,25 @@
   }
 
   // Trim descriptions longer than the portal limit (30 characters) to fit.
+  // Set every wrong or short HSN to the first valid code the master offers
+  // nearby (the same candidates the repair chips show), without asking.
+  function autoFixHsn() {
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to fix'); return; }
+    var out = H.autoRepairHsn(rows, { requiredLength: validateOptions().requiredLength });
+    if (!out.fixed) {
+      if (out.skipped.length) toast(out.skipped.length + ' wrong ' + plural(out.skipped.length, 'HSN') + ' had no nearby valid code');
+      else toast('No wrong or short HSN codes to fix');
+      return;
+    }
+    pushUndo('auto-fix wrong HSN');
+    setRows(out.rows);
+    commit('');
+    var msg = 'Auto-fixed ' + out.fixed + ' ' + plural(out.fixed, 'HSN') + ' to the first valid code';
+    if (out.skipped.length) msg += ' · ' + out.skipped.length + ' left alone (no nearby valid code)';
+    toast(msg);
+  }
+
   function truncateDesc() {
     var rows = currentRows();
     if (!rows.length) { toast('No rows to trim'); return; }
@@ -953,6 +972,8 @@
         inferRates();
       } else if (action === 'truncate-desc') {
         truncateDesc();
+      } else if (action === 'auto-fix-hsn') {
+        autoFixHsn();
       } else if (action === 'flip-negatives') {
         flipNegatives();
       } else if (action === 'sort') {

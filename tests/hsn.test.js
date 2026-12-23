@@ -834,6 +834,25 @@ test('the long-description filter finds the rows', function () {
   assert.strictEqual(found[0].id, 'a');
 });
 
+test('a chapter 01-10 code that lost its leading zero is restored from the master', function () {
+  // Excel stores 040120 as the number 40120, 02044300 as 2044300.
+  var cases = {
+    '2044300': '02044300', '2071100': '02071100', '3061720': '03061720',
+    '40120': '040120', '4012000': '04012000', '40900': '040900',
+    '71220': '071220', '90111': '090111', '7042000': '07042000', '70110': '070110'
+  };
+  Object.keys(cases).forEach(function (given) {
+    assert.strictEqual(H.cleanCode(given), cases[given], given);
+    assert.ok(M.isValidCode(cases[given]), cases[given] + ' is in the master');
+  });
+  // A genuinely unknown code stays unknown; a lettered one is not padded.
+  assert.strictEqual(H.cleanCode('123456'), '123456');
+  assert.strictEqual(H.cleanCode('84AB'), '84AB');
+  // A row imported with the numeric code validates once restored.
+  var r = row({ hsn_sc: '2044300', uqc: 'KGS', rt: 18, txval: 100, iamt: 18 });
+  assert.strictEqual(H.checkRow(Object.assign({}, r, { hsn_sc: H.cleanCode('2044300') })).severity, 'ok');
+});
+
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------

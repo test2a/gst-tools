@@ -109,8 +109,24 @@
     // Exports punctuate the code: "7307.92", "7307 92". Punctuation and spaces
     // are removed, but a letter is NOT dropped: "84AB" is a bad code to be
     // reported, not silently turned into "84", which is a different heading.
-    if (/^[0-9\s.\-_/]+$/.test(trimmed)) return trimmed.replace(/[^0-9]/g, '');
+    if (/^[0-9\s.\-_/]+$/.test(trimmed)) return restoreLeadingZeros(trimmed.replace(/[^0-9]/g, ''));
     return trimmed.replace(/[\s'’]/g, '');
+  }
+
+  // A spreadsheet stores an HSN as a number, so a chapter 01-10 code loses its
+  // leading zero: 040120 becomes 40120, 02044300 becomes 2044300, 07104000
+  // becomes 7104000. The master holds the zero-padded form, so when a code is
+  // not found as written, try padding it with zeros before calling it invalid.
+  // A code already in the master, or one that matches no padded form, is
+  // returned unchanged.
+  function restoreLeadingZeros(code) {
+    if (!/^[0-9]+$/.test(code)) return code;
+    if (Masters.codeType(code) !== null) return code;
+    for (var len = code.length + 1; len <= 8; len++) {
+      var padded = code.padStart(len, '0');
+      if (Masters.codeType(padded) !== null) return padded;
+    }
+    return code;
   }
 
   // Normalise a pasted rate: 18, "18", "18%", "18 %", 0.18 is NOT treated as

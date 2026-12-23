@@ -104,14 +104,25 @@
     try {
       var o = JSON.parse(localStorage.getItem(groups.outward) || 'null');
       if (o) {
-        state.outward = H.withIds(o.rows || [], 1);
+        state.outward = normalizeStored(H.withIds(o.rows || [], 1));
         state.turnoverKnown = !!o.turnoverKnown;
         state.turnover = o.turnover || null;
         state.above5Cr = !!o.above5Cr;
       }
       var i = JSON.parse(localStorage.getItem(groups.inward) || 'null');
-      if (i) state.inward = H.withIds(i.rows || [], 1);
+      if (i) state.inward = normalizeStored(H.withIds(i.rows || [], 1));
     } catch (e) { /* start empty */ }
+  }
+
+  // Rows saved in an earlier session may predate a fix (for example the
+  // leading-zero restoration on HSN codes); clean them on load so the grid
+  // shows the corrected code, not just the check and the export.
+  function normalizeStored(rows) {
+    return rows.map(function (r) {
+      r.hsn_sc = H.cleanCode(r.hsn_sc);
+      r.uqc = H.normalizeUqc(r.uqc);
+      return r;
+    });
   }
 
   function currentRows() { return state.table === 'inward' ? state.inward : state.outward; }

@@ -10,11 +10,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./gstr1-schema.js'));
+    module.exports = factory(require('./gstr1-schema.js'), require('./masters.js'));
   } else {
-    root.GSTR1Core = factory(root.GSTR1Schema);
+    root.GSTR1Core = factory(root.GSTR1Schema, root.GSTMasters);
   }
-})(typeof self !== 'undefined' ? self : this, function (SchemaPkg) {
+})(typeof self !== 'undefined' ? self : this, function (SchemaPkg, Masters) {
   'use strict';
 
   var SCHEMA = SchemaPkg.SCHEMA;
@@ -529,6 +529,20 @@
   // ---------------------------------------------------------------------------
   // Normalisation: make every accepted dialect look like the offline tool file
   // ---------------------------------------------------------------------------
+
+  // A chapter 01-10 HSN code stored as a number loses its leading zero
+  // (040120 -> 40120, 02044300 -> 2044300). The master holds the padded form,
+  // so try padding a code that is not in the master before leaving it.
+  function restoreHsnZeros(code) {
+    var c = String(code || '').replace(/\s+/g, '');
+    if (!/^[0-9]+$/.test(c)) return code;
+    if (!Masters || Masters.codeType(c) !== null) return code;
+    for (var len = c.length + 1; len <= 8; len++) {
+      var padded = c.padStart(len, '0');
+      if (Masters.codeType(padded) !== null) return padded;
+    }
+    return code;
+  }
 
   function normaliseDocument(raw) {
     var notes = [];
@@ -2878,6 +2892,7 @@
           if (!isPlainObject(row)) return;
           var p = '$.hsn.' + arrKey + '[' + i + ']';
           if (typeof row.hsn_sc === 'number') row.hsn_sc = String(row.hsn_sc);
+          if (typeof row.hsn_sc === 'string') row.hsn_sc = restoreHsnZeros(row.hsn_sc);
           if (typeof row.desc !== 'string') { row.desc = row.user_desc || ''; note(def, p + '.desc', 'Missing description defaulted to an empty string.'); }
           if (row.qty === undefined) { row.qty = 0; note(def, p + '.qty', 'Missing quantity defaulted to 0.'); }
           if (row.uqc === undefined) {

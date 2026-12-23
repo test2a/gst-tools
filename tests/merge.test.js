@@ -487,6 +487,13 @@ test('records a user-overridden identity in the report', function () {
   assert.strictEqual(r.report.identity.overridden.chosen.gstin, GSTIN);
 });
 
+test('HSN codes that lost their leading zero are restored when merging JSON', function () {
+  var doc = fileA();
+  doc.hsn = { hsn_b2b: [{ hsn_sc: 2044300, num: 1, desc: 'Harvested fish', uqc: 'KGS', qty: 5, rt: 5, txval: 100, iamt: 5, camt: 0, samt: 0, csamt: 0 }] };
+  var r = C.mergeFiles([{ name: 'a.json', json: doc }], {});
+  assert.strictEqual(r.output.hsn.hsn_b2b[0].hsn_sc, '02044300');
+});
+
 var failed = 0;
 tests.forEach(function (t) {
   try {

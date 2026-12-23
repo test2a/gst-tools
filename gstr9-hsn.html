@@ -142,9 +142,26 @@
               <b>Reconciliation</b>
               <span>Type the figures from your books or return — each stays red until the table matches within ₹1.</span>
             </div>
-            <span class="recon-status" id="reconStatus"></span>
+            <div class="recon-head-right">
+              <label class="chk recon-toggle"><input type="checkbox" id="reconRateWise"> <span>Rate-wise</span></label>
+              <span class="recon-status" id="reconStatus"></span>
+            </div>
           </div>
           <div class="recon-grid" id="reconGrid"></div>
+          <div class="recon-rate-panel" id="reconRatePanel" hidden>
+            <div class="recon-rate-head">
+              <div>
+                <b>Rate-wise reconciliation</b>
+                <span>Enter the taxable value and tax heads for each rate — the rate that is off shows red.</span>
+              </div>
+              <div class="recon-rate-actions">
+                <span class="recon-status" id="reconRateStatus"></span>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="add-recon-rate">+ Add rate</button>
+              </div>
+            </div>
+            <div id="reconRateGrid"></div>
+            <div class="recon-rate-extra" id="reconRateExtra"></div>
+          </div>
         </div>
 
         <div id="hsnGrid"></div>

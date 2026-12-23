@@ -360,6 +360,95 @@
       else st.textContent = res.heads.filter(function (h) { return h.state === 'off'; }).length + ' off';
       st.className = 'recon-status' + (res.active ? (res.ok ? ' ok' : ' off') : '');
     }
+    updateRateRecon();
+  }
+
+  // Rate-wise reconciliation: the target rows are stored per table in
+  // state.recon[table].rates; inputs are built here so typing never loses
+  // focus, while updateRateRecon only refreshes each rate's comparison line.
+  var RATE_RECON_FIELDS = [
+    { key: 'txval', label: 'Taxable' },
+    { key: 'iamt', label: 'IGST' },
+    { key: 'camt', label: 'CGST' },
+    { key: 'samt', label: 'SGST' },
+    { key: 'csamt', label: 'Cess' }
+  ];
+
+  function reconState() {
+    if (!state.recon[state.table]) state.recon[state.table] = {};
+    return state.recon[state.table];
+  }
+
+  function buildRateRecon() {
+    var panel = $('#reconRatePanel');
+    if (!panel) return;
+    var st = reconState();
+    var on = !!st.rateWise;
+    panel.hidden = !on;
+    var toggle = $('#reconRateWise');
+    if (toggle) toggle.checked = on;
+    if (!on) return;
+    if (!Array.isArray(st.rates)) st.rates = [];
+    if (!st.rates.length) {
+      // Start with the rates the table actually has, so the user only types
+      // the amounts beside each rate.
+      H.totalsByRate(currentRows()).forEach(function (g) {
+        st.rates.push({ rate: String(g.rate), txval: '', iamt: '', camt: '', samt: '', csamt: '' });
+      });
+      if (!st.rates.length) st.rates.push({ rate: '', txval: '', iamt: '', camt: '', samt: '', csamt: '' });
+      save();
+    }
+    var grid = $('#reconRateGrid');
+    if (!grid) return;
+    grid.innerHTML = st.rates.map(function (row, i) {
+      return '<div class="rate-recon-row" data-rate-row="' + i + '">' +
+        '<div class="rate-recon-inputs">' +
+          '<label>Rate %<input class="input" data-recon-rate-row="' + i + '" data-recon-rate-field="rate" value="' + attr(row.rate || '') + '" inputmode="decimal" autocomplete="off"></label>' +
+          RATE_RECON_FIELDS.map(function (f) {
+            return '<label>' + esc(f.label) + '<input class="input" data-recon-rate-row="' + i + '" data-recon-rate-field="' + f.key + '" value="' + attr(row[f.key] || '') + '" inputmode="decimal" autocomplete="off"></label>';
+          }).join('') +
+          '<button class="row-bin" type="button" data-action="remove-recon-rate" data-row="' + i + '" title="Remove this rate">' + icon('trash') + '</button>' +
+        '</div>' +
+        '<div class="rate-recon-result" data-rate-result="' + i + '"></div>' +
+        '</div>';
+    }).join('');
+    updateRateRecon();
+  }
+
+  function updateRateRecon() {
+    var st = reconState();
+    if (!st.rateWise) return;
+    var grid = $('#reconRateGrid');
+    if (!grid) return;
+    var res = H.reconcileByRate(currentRows(), st.rates || [], 1);
+    res.groups.forEach(function (g, i) {
+      var rowEl = grid.querySelector('[data-rate-row="' + i + '"]');
+      if (!rowEl) return;
+      rowEl.className = 'rate-recon-row' + (g.state === 'off' ? ' is-off' : g.state === 'ok' ? ' is-ok' : '');
+      var out = rowEl.querySelector('[data-rate-result="' + i + '"]');
+      if (!out) return;
+      out.innerHTML = '<span>' + (g.tableRows ? g.tableRows + ' ' + (g.tableRows === 1 ? 'row' : 'rows') + ' in table' : 'no rows at this rate') + '</span>' +
+        g.heads.map(function (h) {
+          var detail = h.state === 'unset' ? ''
+            : h.state === 'ok' ? ' ✓'
+            : ' (' + (h.diff > 0 ? '+' : '') + esc(money(h.diff)) + ')';
+          return '<span class="rate-head' + (h.state === 'off' ? ' off' : h.state === 'ok' ? ' ok' : '') + '">' +
+            esc(h.label) + ' ' + esc(money(h.actual)) + detail + '</span>';
+        }).join('');
+    });
+    var rs = $('#reconRateStatus');
+    if (rs) {
+      if (!res.active) rs.textContent = 'Enter amounts for a rate';
+      else if (res.ok) rs.textContent = 'Rate-wise reconciled ✓';
+      else rs.textContent = res.groups.filter(function (g) { return g.state === 'off'; }).length + ' rate(s) off';
+      rs.className = 'recon-status' + (res.active ? (res.ok ? ' ok' : ' off') : '');
+    }
+    var extra = $('#reconRateExtra');
+    if (extra) {
+      extra.textContent = res.extraRates.length
+        ? 'Rates in the table not entered here: ' + res.extraRates.map(function (g) { return g.rate + '% (' + g.rows + ' ' + (g.rows === 1 ? 'row' : 'rows') + ')'; }).join(', ')
+        : '';
+    }
   }
 
   function renderGrid() {
@@ -908,6 +997,20 @@
   function bindEvents() {
     document.addEventListener('input', function (e) {
       var t = e.target;
+      // Rate-wise reconciliation inputs: update the stored target row live.
+      var rateRow = t.getAttribute && t.getAttribute('data-recon-rate-row');
+      if (rateRow !== null && rateRow !== undefined) {
+        var rateField = t.getAttribute('data-recon-rate-field');
+        var st = reconState();
+        if (!Array.isArray(st.rates)) st.rates = [];
+        var row = st.rates[Number(rateRow)];
+        if (row) {
+          row[rateField] = t.value;
+          save();
+          updateRateRecon();
+        }
+        return;
+      }
       // Reconciliation target inputs: store as typed and re-compare live.
       var reconKey = t.getAttribute && t.getAttribute('data-recon-input');
       if (reconKey) {
@@ -942,6 +1045,12 @@
         patch[field] = t.value;
         setRows(H.updateRow(currentRows(), id, patch));
         commit();
+        return;
+      }
+      if (t.id === 'reconRateWise') {
+        reconState().rateWise = !!t.checked;
+        save();
+        buildRateRecon();
         return;
       }
       if (t.id === 'turnoverKnown') { state.turnoverKnown = t.checked; if (!state.turnoverKnown) state.above5Cr = false; commit(); syncTurnoverControls(); }
@@ -981,6 +1090,7 @@
         state.bucket = 'all';
         var fEl = $('#filterInput'); if (fEl) fEl.value = '';
         renderTableChrome();
+        buildRateRecon();
         commit();
       } else if (action === 'add-row') {
         pushUndo('add row');
@@ -1013,6 +1123,19 @@
       } else if (action === 'row-issues') {
         var line = document.querySelector('tr[data-for="' + id + '"]');
         if (line) line.classList.toggle('is-open');
+      } else if (action === 'add-recon-rate') {
+        var rst = reconState();
+        if (!Array.isArray(rst.rates)) rst.rates = [];
+        rst.rates.push({ rate: '', txval: '', iamt: '', camt: '', samt: '', csamt: '' });
+        save();
+        buildRateRecon();
+      } else if (action === 'remove-recon-rate') {
+        var rst2 = reconState();
+        if (Array.isArray(rst2.rates)) {
+          rst2.rates.splice(Number(el.getAttribute('data-row')), 1);
+          save();
+          buildRateRecon();
+        }
       } else if (action === 'use-hsn') {
         var code = el.getAttribute('data-code');
         if (!code) return;
@@ -1161,6 +1284,7 @@
     bindDrop();
     bindEvents();
     initReconGrid();
+    buildRateRecon();
     renderTableChrome();
     syncTurnoverControls();
     commit();

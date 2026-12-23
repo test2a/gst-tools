@@ -577,6 +577,27 @@ tr:focus-within .row-tools { opacity: 1; }
 .recon-cell.is-off .recon-diff { color: var(--rose); font-weight: 700; }
 .recon-cell.is-ok { border-color: color-mix(in srgb, var(--green) 35%, var(--line)); }
 .recon-cell.is-ok .recon-diff { color: var(--green); font-weight: 700; }
+.recon-head-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.recon-toggle { margin: 0; font-size: 11.5px; }
+.recon-rate-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.recon-rate-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; }
+.recon-rate-head b { font-size: 12px; color: var(--ink-soft); }
+.recon-rate-head span { font-size: 11px; color: var(--muted); margin-left: 8px; }
+.recon-rate-actions { display: flex; align-items: center; gap: 8px; }
+.rate-recon-row { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: var(--card); }
+.rate-recon-row.is-off { border-color: color-mix(in srgb, var(--rose) 50%, var(--line)); background: var(--rose-soft); }
+.rate-recon-row.is-ok { border-color: color-mix(in srgb, var(--green) 35%, var(--line)); }
+.rate-recon-inputs { display: grid; grid-template-columns: 82px repeat(5, minmax(0, 1fr)) 26px; gap: 6px; align-items: end; }
+.rate-recon-inputs label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; font-weight: 650; color: var(--muted); min-width: 0; }
+.rate-recon-inputs .input { width: 100%; height: 28px; font-family: var(--font-mono); font-size: 11px; padding: 2px 6px; }
+.rate-recon-inputs .row-bin { width: 24px; height: 24px; margin-bottom: 2px; }
+.rate-recon-result { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 5px; font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); }
+.rate-recon-result .rate-head.off { color: var(--rose); font-weight: 700; }
+.rate-recon-result .rate-head.ok { color: var(--green); font-weight: 650; }
+.recon-rate-extra { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+@media (max-width: 900px) {
+  .rate-recon-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) { .recon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Filter chips: one per problem bucket, count on the whole table */

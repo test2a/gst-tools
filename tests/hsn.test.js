@@ -917,6 +917,30 @@ test('reconciliation ties within ₹1 and goes off otherwise', function () {
   assert.strictEqual(H.reconcile(rows, {}, 1).active, false);
 });
 
+test('rate-wise reconciliation pinpoints the rate that is off', function () {
+  var rows = [
+    row({ hsn_sc: '0401', uqc: 'KGS', rt: 0, txval: 500, iamt: 0 }),
+    row({ hsn_sc: '7308', uqc: 'SET', rt: 18, txval: 1000, iamt: 180 }),
+    row({ hsn_sc: '8413', uqc: 'SET', rt: 5, txval: 200, camt: 5, samt: 5 })
+  ];
+  var byRate = H.totalsByRate(rows);
+  assert.deepStrictEqual(byRate.map(function (g) { return g.rate; }), [0, 5, 18]);
+  var res = H.reconcileByRate(rows, [
+    { rate: '18', txval: '1000', iamt: '180' },
+    { rate: '5', txval: '200', camt: '5', samt: '7' }
+  ], 1);
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.groups.length, 2);
+  assert.strictEqual(res.groups[0].state, 'ok');
+  assert.strictEqual(res.groups[1].state, 'off');
+  var sgst = res.groups[1].heads.filter(function (h) { return h.key === 'samt'; })[0];
+  assert.strictEqual(sgst.state, 'off');
+  assert.strictEqual(sgst.diff, -2);
+  assert.strictEqual(res.extraRates.length, 1, '0% rate present in table but not entered');
+  assert.strictEqual(res.extraRates[0].rate, 0);
+  assert.strictEqual(res.active, true);
+});
+
 // ---------------------------------------------------------------------------
 // CSV export keeps the leading zero on an HSN code
 // ---------------------------------------------------------------------------

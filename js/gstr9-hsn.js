@@ -1433,6 +1433,87 @@
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Rate-wise reconciliation
+  //
+  // The same comparison, grouped by GST rate: for each rate the user enters
+  // the taxable value and tax heads, and the table's rows at that rate are
+  // totalled and compared head by head. That pinpoints the rate that is off
+  // instead of only the overall total.
+  // ---------------------------------------------------------------------------
+  var RATE_RECON_HEADS = [
+    { key: 'txval', label: 'Taxable value' },
+    { key: 'iamt', label: 'IGST' },
+    { key: 'camt', label: 'CGST' },
+    { key: 'samt', label: 'SGST / UTGST' },
+    { key: 'csamt', label: 'Cess' }
+  ];
+
+  function totalsByRate(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      var rate = round2(cleanRate(r.rt));
+      var key = String(rate);
+      if (!map[key]) map[key] = { rate: rate, rows: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+      var g = map[key];
+      g.rows += 1;
+      g.txval += numOr0(r.txval);
+      g.iamt += numOr0(r.iamt);
+      g.camt += numOr0(r.camt);
+      g.samt += numOr0(r.samt);
+      g.csamt += numOr0(r.csamt);
+    });
+    var out = Object.keys(map).map(function (k) { return map[k]; });
+    out.forEach(function (g) {
+      ['txval', 'iamt', 'camt', 'samt', 'csamt'].forEach(function (f) { g[f] = round2(g[f]); });
+    });
+    out.sort(function (a, b) { return a.rate - b.rate; });
+    return out;
+  }
+
+  function reconcileByRate(rows, targets, tolerance) {
+    var tol = tolerance === undefined ? 1 : Math.abs(Number(tolerance) || 0);
+    var actualBy = totalsByRate(rows || []);
+    var actualMap = {};
+    actualBy.forEach(function (g) { actualMap[String(g.rate)] = g; });
+    var seen = {};
+    var groups = [];
+    (targets || []).forEach(function (t) {
+      var rateNum = numOrNull(t && t.rate);
+      if (rateNum === null) return;
+      var rate = round2(rateNum);
+      var key = String(rate);
+      if (seen[key]) return;
+      seen[key] = true;
+      var actual = actualMap[key] || { rate: rate, rows: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+      var heads = RATE_RECON_HEADS.map(function (h) {
+        var target = numOrNull(t[h.key]);
+        var actualVal = round2(actual[h.key] || 0);
+        var out = { key: h.key, label: h.label, actual: actualVal, target: target, diff: null, state: 'unset' };
+        if (target !== null) {
+          out.diff = round2(actualVal - target);
+          out.state = Math.abs(out.diff) <= tol + 1e-9 ? 'ok' : 'off';
+        }
+        return out;
+      });
+      groups.push({
+        rate: rate,
+        tableRows: actual.rows,
+        heads: heads,
+        state: heads.some(function (h) { return h.state === 'off'; }) ? 'off'
+          : heads.some(function (h) { return h.state === 'ok'; }) ? 'ok' : 'unset'
+      });
+    });
+    var extraRates = actualBy.filter(function (g) { return !seen[String(g.rate)]; });
+    return {
+      groups: groups,
+      extraRates: extraRates,
+      active: groups.some(function (g) { return g.state !== 'unset'; }),
+      ok: groups.every(function (g) { return g.state !== 'off'; }),
+      tolerance: tol
+    };
+  }
+
   // The full check of a table: per-row findings, duplicate keys, and the
   // totals. `options.requiredLength` is 0, 4 or 6 (see hsnRequiredLength).
   function validate(rows, options) {
@@ -1608,6 +1689,9 @@
     totals: totals,
     reconcile: reconcile,
     RECON_HEADS: RECON_HEADS,
+    totalsByRate: totalsByRate,
+    reconcileByRate: reconcileByRate,
+    RATE_RECON_HEADS: RATE_RECON_HEADS,
     validate: validate,
     requiredLength: requiredLength,
     toUploadRow: toUploadRow,

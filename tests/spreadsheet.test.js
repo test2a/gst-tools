@@ -252,6 +252,19 @@ test('two clients in one workbook are split into two documents', function () {
   assert.ok(parts[1].document.b2b);
 });
 
+test('HSN codes that lost their leading zero are restored in a spreadsheet', function () {
+  var hsn = sheet('HSN', [
+    ['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Cess', 'B2B'],
+    [2044300, 'Harvested fish', 'KGS', 5, 5, 100, 5, 0, 0, 0, 'N'],
+    ['40120', 'Milk', 'LTR', 10, 0, 200, 0, 0, 0, 0, 'N'],
+    ['999999', 'Made-up', 'SET', 1, 18, 50, 9, 0, 0, 0, 'N']
+  ]);
+  var doc = S.toDocument([hsn], {}).document;
+  assert.strictEqual(doc.hsn.hsn_b2c[0].hsn_sc, '02044300');
+  assert.strictEqual(doc.hsn.hsn_b2c[1].hsn_sc, '040120');
+  assert.strictEqual(doc.hsn.hsn_b2c[2].hsn_sc, '999999', 'unknown code stays as written');
+});
+
 // ---------------------------------------------------------------------------
 // Through the XLSX reader
 // ---------------------------------------------------------------------------

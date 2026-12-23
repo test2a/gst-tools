@@ -24,12 +24,26 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./gst-columns.js'), require('./gstr1-core.js'));
+    module.exports = factory(require('./gst-columns.js'), require('./gstr1-core.js'), require('./masters.js'));
   } else {
-    root.GSTSpreadsheet = factory(root.GSTColumns, root.GSTR1Core);
+    root.GSTSpreadsheet = factory(root.GSTColumns, root.GSTR1Core, root.GSTMasters);
   }
-})(typeof self !== 'undefined' ? self : this, function (Columns, Core) {
+})(typeof self !== 'undefined' ? self : this, function (Columns, Core, Masters) {
   'use strict';
+
+  // A spreadsheet stores an HSN as a number, so a chapter 01-10 code loses its
+  // leading zero: 040120 becomes 40120, 02044300 becomes 2044300. The master
+  // holds the zero-padded form, so when a code is not found as written, try
+  // padding it with zeros before leaving it as is.
+  function restoreLeadingZeros(code) {
+    if (!/^[0-9]+$/.test(code)) return code;
+    if (!Masters || Masters.codeType(code) !== null) return code;
+    for (var len = code.length + 1; len <= 8; len++) {
+      var padded = code.padStart(len, '0');
+      if (Masters.codeType(padded) !== null) return padded;
+    }
+    return code;
+  }
 
   // ---------------------------------------------------------------------------
   // Field aliases that go beyond the HSN table's vocabulary. The shared
@@ -386,6 +400,7 @@
       dataRows.forEach(function (row) {
         var code = str(cell(row, fields, 'hsn_sc')).replace(/\s+/g, '');
         if (!code) return;
+        code = restoreLeadingZeros(code);
         var isB2b = yn(cell(row, fields, 'b2b_flag'), 'N') === 'Y';
         var target = isB2b ? 'hsn_b2b' : 'hsn_b2c';
         out[target].push({

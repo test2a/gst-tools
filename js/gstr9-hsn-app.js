@@ -871,9 +871,9 @@
   function copyTable() {
     var rows = currentRows();
     if (!rows.length) { toast('No rows to copy'); return; }
-    var lines = [['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'].join('\t')];
+    var lines = [['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Taxable value', 'Rate', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'].join('\t')];
     rows.forEach(function (r) {
-      lines.push([r.hsn_sc, r.desc || '', H.normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].join('\t'));
+      lines.push([r.hsn_sc, r.desc || '', H.normalizeUqc(r.uqc), r.qty, r.txval, r.rt, r.iamt, r.camt, r.samt, r.csamt].join('\t'));
     });
     var text = lines.join('\n');
     if (navigator.clipboard && navigator.clipboard.writeText) {

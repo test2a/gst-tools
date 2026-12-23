@@ -348,6 +348,18 @@ test('the upload row is the portal shape, with no internal id', function () {
   assert.strictEqual(up.iamt, 180);
   assert.strictEqual(up.id, undefined);
   assert.strictEqual(up.desc, undefined);
+  var keys = Object.keys(up);
+  assert.ok(keys.indexOf('txval') < keys.indexOf('rt'), 'JSON has taxable before rate');
+});
+
+test('CSV and JSON outputs put taxable before rate', function () {
+  var rows = H.withIds([row({ hsn_sc: '7308', uqc: 'SET', rt: 18, txval: 1000, iamt: 180 })], 1);
+  var csv = H.exportCsv(rows);
+  var head = csv.split('\r\n')[0].split(',');
+  assert.ok(head.indexOf('Taxable value') < head.indexOf('Rate'), 'CSV header taxable before rate');
+  var line = csv.split('\r\n')[1].split(',');
+  assert.strictEqual(line[4], '1000');
+  assert.strictEqual(line[5], '18');
 });
 
 test('CSV export round-trips through the importer', function () {

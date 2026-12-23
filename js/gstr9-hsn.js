@@ -1592,8 +1592,8 @@
       hsn_sc: cleanCode(row.hsn_sc),
       uqc: normalizeUqc(row.uqc),
       qty: round2(numOr0(row.qty)),
-      rt: round2(cleanRate(row.rt)),
       txval: round2(numOr0(row.txval)),
+      rt: round2(cleanRate(row.rt)),
       iamt: round2(numOr0(row.iamt)),
       camt: round2(numOr0(row.camt)),
       samt: round2(numOr0(row.samt)),
@@ -1629,7 +1629,7 @@
     };
   }
 
-  var CSV_HEAD = ['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'];
+  var CSV_HEAD = ['HSN/SAC', 'Description', 'UQC', 'Quantity', 'Taxable value', 'Rate', 'IGST', 'CGST', 'SGST/UTGST', 'Cess'];
 
   function csvCell(v) {
     var s = v === undefined || v === null ? '' : String(v);
@@ -1648,7 +1648,7 @@
   function exportCsv(rows) {
     var lines = [CSV_HEAD.map(csvCell).join(',')];
     rows.forEach(function (r) {
-      lines.push([csvHsn(r.hsn_sc), r.desc || '', normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].map(csvCell).join(','));
+      lines.push([csvHsn(r.hsn_sc), r.desc || '', normalizeUqc(r.uqc), r.qty, r.txval, r.rt, r.iamt, r.camt, r.samt, r.csamt].map(csvCell).join(','));
     });
     return lines.join('\r\n') + '\r\n';
   }

@@ -397,11 +397,13 @@
   //   6     bricks / roofing tiles without ITC (special scheme)
   //   12    bricks / roofing tiles with ITC (Notif. 14/2025-CT(R))
   //   18    standard rate
+  //   28    legacy slab, kept for older supplies (e.g. tobacco before 1 Feb 2026)
   //   40    demerit rate (pan masala, tobacco, large cars, sugary drinks…)
-  // 28% was omitted from 1 Feb 2026 (tobacco moved to 40%, biris to 18%);
-  // 0.1%, 1% and 7.5% are not GST rates. A nil/exempt row is 0 and has no
-  // tax, so it never needs inferring.
-  var VALID_GST_RATES = [0.25, 1.5, 3, 5, 6, 12, 18, 40];
+  // 28% was omitted for new supplies from 1 Feb 2026 (tobacco moved to 40%,
+  // biris to 18%) but is kept in the list because a return can cover earlier
+  // periods. 0.1%, 1% and 7.5% are not GST rates. A nil/exempt row is 0 and
+  // has no tax, so it never needs inferring.
+  var VALID_GST_RATES = [0.25, 1.5, 3, 5, 6, 12, 18, 28, 40];
 
   function impliedRate(row) {
     var txval = numOr0(row.txval);

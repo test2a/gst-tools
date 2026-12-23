@@ -527,7 +527,15 @@
     },
     rateDiff: {
       label: 'Rate difference',
-      test: function (row) { return rateCheck(row).severity !== 'ok'; }
+      test: function (row) {
+        var rc = rateCheck(row);
+        if (rc.severity === 'ok') return false;
+        // A nil-rated row (0% with no tax) is a valid exempt supply, not a
+        // rate difference: keep it out of this bucket.
+        var tax = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
+        if (rc.severity === 'warning' && !(cleanRate(row.rt) > 0) && tax === 0) return false;
+        return true;
+      }
     },
     zeroRate: {
       label: '0 rate with tax',
@@ -774,14 +782,21 @@
 
     // 4. Rate and tax
     var rc = rateCheck(row);
+    var taxHere = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
+    var nilRated = !(cleanRate(row.rt) > 0) && taxHere === 0;
     if (rc.severity === 'error') {
       add(rc.mode === 'mixed' ? 'camt' : (rc.mode === 'igst' ? 'iamt' : 'camt'), 'rate', 'error', rc.failures.join(' '));
+    } else if (nilRated) {
+      // A 0% row with a taxable value and no tax is a nil-rated / exempt
+      // supply — a legitimate GST row, not a rate difference. rateCheck still
+      // reports it (it is shared with the GSTR-1 merger and cannot tell a
+      // nil-rated supply from a missing rate); the GSTR-9 check treats it as
+      // valid here so it does not sit in "Rate difference" or "Errors + warnings".
     } else if (rc.severity === 'warning') {
       add('rt', 'rate-warning', 'warning', rc.failures.join(' '));
     } else if (!(cleanRate(row.rt) > 0)) {
       // A 0 rate with tax on it: the rate was left out, not nil-rated. The
       // implied rate can be worked out from the tax (Infer 0 rates from tax).
-      var taxHere = numOr0(row.iamt) + numOr0(row.camt) + numOr0(row.samt);
       if (numOr0(row.txval) > 0 && taxHere > 0) {
         add('rt', 'rate-zero-tax', 'warning', 'Rate is 0 but tax is present (implied ' + round2(taxHere / numOr0(row.txval) * 100) + '%). Use "Infer 0 rates from tax".');
       }

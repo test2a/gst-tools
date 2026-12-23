@@ -156,6 +156,21 @@ test('the GSTR-9 rate arithmetic agrees with the merger, row for row', function 
   });
 });
 
+test('a nil-rated row (0% with no tax) is valid, not a rate difference', function () {
+  var r = row({ hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 660 });
+  var cr = H.checkRow(r);
+  assert.strictEqual(cr.severity, 'ok', 'a 0% exempt supply is a legitimate row');
+  assert.ok(!cr.issues.some(function (i) { return i.code === 'rate-warning' || i.code === 'rate'; }));
+  assert.strictEqual(H.filterRows([Object.assign({}, r, { id: 'x' })], 'rateDiff', { requiredLength: 0 }).length, 0);
+  // rateCheck itself is shared with the merger and still reports the nil-rate case.
+  assert.strictEqual(H.rateCheck(r).severity, 'warning');
+  // A 0 rate WITH tax is still flagged, and belongs in "0 rate with tax".
+  var withTax = row({ hsn_sc: '7308', uqc: 'SET', rt: 0, txval: 660, iamt: 118.8 });
+  var cr2 = H.checkRow(withTax);
+  assert.ok(cr2.issues.some(function (i) { return i.code === 'rate-zero-tax'; }));
+  assert.strictEqual(H.filterRows([Object.assign({}, withTax, { id: 'y' })], 'zeroRate', { requiredLength: 0 }).length, 1);
+});
+
 test('the rate arithmetic still catches real defects on its own', function () {
   assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, iamt: 180 }).severity, 'ok');
   assert.strictEqual(H.rateCheck({ txval: 1000, rt: 18, iamt: 185 }).severity, 'error');

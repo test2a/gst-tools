@@ -748,7 +748,10 @@ test('an implied rate snaps to the nearest valid GST slab and the tax is rewritt
   assert.strictEqual(intra.rows[0].samt, 90);
   assert.strictEqual(H.snapRate(17), 18);
   assert.strictEqual(H.snapRate(19.2), 18);
-  assert.strictEqual(H.snapRate(6.5), 7.5);
+  assert.strictEqual(H.snapRate(6.5), 6);
+  assert.strictEqual(H.snapRate(3), 3);
+  assert.strictEqual(H.snapRate(40), 40);
+  assert.strictEqual(H.snapRate(28), null, '28% is no longer a valid GST rate');
 });
 
 test('a mixed row keeps its inter / intra split when the rate is inferred', function () {
@@ -959,6 +962,17 @@ test('CSV export writes a leading-zero HSN as an Excel text formula and round-tr
   assert.strictEqual(back.rows[1].hsn_sc, '7308');
   assert.strictEqual(H.cleanCode('="02044300"'), '02044300');
   assert.strictEqual(H.cleanCode('02044300'), '02044300');
+});
+
+test('the inference list holds the current GST slabs, including 3% and 40%', function () {
+  assert.deepStrictEqual(H.VALID_GST_RATES, [0.25, 1.5, 3, 5, 6, 12, 18, 40]);
+  // 3% gold/silver row and 40% demerit row re-cost correctly
+  var gold = H.inferRates([row({ id: 'g', hsn_sc: '7113', uqc: 'GMS', rt: 0, txval: 1000, camt: 15, samt: 15 })]);
+  assert.strictEqual(gold.rows[0].rt, 3);
+  assert.strictEqual(gold.rows[0].camt, 15);
+  var demerit = H.inferRates([row({ id: 'd', hsn_sc: '2402', uqc: 'NOS', rt: 0, txval: 1000, iamt: 400 })]);
+  assert.strictEqual(demerit.rows[0].rt, 40);
+  assert.strictEqual(demerit.rows[0].iamt, 400);
 });
 
 // ---------------------------------------------------------------------------

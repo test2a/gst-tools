@@ -389,7 +389,19 @@
   // 60% from a mistyped tax) is left alone and reported, rather than forced
   // into a rate the data does not support.
   // ---------------------------------------------------------------------------
-  var VALID_GST_RATES = [0.1, 0.25, 1, 1.5, 3, 5, 7.5, 12, 18, 28, 40];
+  // The GST slabs in force (checked Dec 2026; after the 1 Feb 2026 change):
+  //   0.25  rough diamonds / unset precious stones
+  //   1.5   cut and polished diamonds
+  //   3     gold, silver, jewellery, coins
+  //   5     merit rate
+  //   6     bricks / roofing tiles without ITC (special scheme)
+  //   12    bricks / roofing tiles with ITC (Notif. 14/2025-CT(R))
+  //   18    standard rate
+  //   40    demerit rate (pan masala, tobacco, large cars, sugary drinks…)
+  // 28% was omitted from 1 Feb 2026 (tobacco moved to 40%, biris to 18%);
+  // 0.1%, 1% and 7.5% are not GST rates. A nil/exempt row is 0 and has no
+  // tax, so it never needs inferring.
+  var VALID_GST_RATES = [0.25, 1.5, 3, 5, 6, 12, 18, 40];
 
   function impliedRate(row) {
     var txval = numOr0(row.txval);

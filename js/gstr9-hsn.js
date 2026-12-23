@@ -106,6 +106,11 @@
       ? (Number.isInteger(v) ? String(v) : String(v).replace(/\.0+$/, ''))
       : String(v);
     var trimmed = s.trim();
+    // An HSN exported for Excel as a text formula ("=""02044300""" arrives
+    // as =\"02044300\"): take the value inside the formula, so a CSV from this
+    // tool or another spreadsheet export round-trips back to the code.
+    var formula = /^=\s*"([^"]*)"$/.exec(trimmed);
+    if (formula) trimmed = formula[1].trim();
     // Exports punctuate the code: "7307.92", "7307 92". Punctuation and spaces
     // are removed, but a letter is NOT dropped: "84AB" is a bad code to be
     // reported, not silently turned into "84", which is a different heading.
@@ -1362,7 +1367,7 @@
   // ---------------------------------------------------------------------------
 
   function totals(rows) {
-    var t = { rows: rows.length, qty: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, value: 0 };
+    var t = { rows: rows.length, qty: 0, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, zero: 0, value: 0 };
     rows.forEach(function (r) {
       t.qty += numOr0(r.qty);
       t.txval += numOr0(r.txval);
@@ -1370,10 +1375,62 @@
       t.camt += numOr0(r.camt);
       t.samt += numOr0(r.samt);
       t.csamt += numOr0(r.csamt);
+      // The zero-rate amount is the taxable value of rows with no rate (nil /
+      // exempt supplies), the figure the portal's Table 17 shows separately.
+      if (!(cleanRate(r.rt) > 0)) t.zero += numOr0(r.txval);
     });
     t.value = t.txval + t.iamt + t.camt + t.samt + t.csamt;
     Object.keys(t).forEach(function (k) { if (k !== 'rows') t[k] = round2(t[k]); });
     return t;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reconciliation against figures the user enters
+  //
+  // The user types the amounts from their books / GSTR-3B / earlier sheet:
+  // zero-rate amount, taxable value, IGST, CGST, SGST and Cess. The table's
+  // own totals are compared head by head; a head stays red until it agrees
+  // within ₹1 (rounding), and the whole panel stays red until every entered
+  // head ties. A blank head is ignored (not red).
+  // ---------------------------------------------------------------------------
+  var RECON_HEADS = [
+    { key: 'zero', label: 'Zero-rate amount' },
+    { key: 'txval', label: 'Taxable value' },
+    { key: 'iamt', label: 'IGST' },
+    { key: 'camt', label: 'CGST' },
+    { key: 'samt', label: 'SGST / UTGST' },
+    { key: 'csamt', label: 'Cess' }
+  ];
+
+  function numOrNull(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var s = String(v).replace(/[\u20b9,\s]/g, '');
+    if (s === '' || s === '-') return null;
+    var n = Number(s);
+    return isFinite(n) ? n : null;
+  }
+
+  function reconcile(rows, targets, tolerance) {
+    targets = targets || {};
+    var tol = tolerance === undefined ? 1 : Math.abs(Number(tolerance) || 0);
+    var t = totals(rows || []);
+    var heads = RECON_HEADS.map(function (h) {
+      var target = numOrNull(targets[h.key]);
+      var actual = round2(t[h.key] || 0);
+      var out = { key: h.key, label: h.label, actual: actual, target: target, diff: null, state: 'unset' };
+      if (target !== null) {
+        out.diff = round2(actual - target);
+        out.state = Math.abs(out.diff) <= tol + 1e-9 ? 'ok' : 'off';
+      }
+      return out;
+    });
+    return {
+      heads: heads,
+      active: heads.some(function (h) { return h.state !== 'unset'; }),
+      ok: heads.every(function (h) { return h.state !== 'off'; }),
+      tolerance: tol
+    };
   }
 
   // The full check of a table: per-row findings, duplicate keys, and the
@@ -1484,10 +1541,19 @@
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
+  // Excel drops the leading zero from a number-like HSN (02044300 becomes
+  // 2044300). A code that starts with 0 is written as an Excel text formula
+  // ="02044300" so the zero survives opening and saving the CSV; the importer
+  // unwraps the same form. A code with no leading zero stays plain.
+  function csvHsn(code) {
+    var c = cleanCode(code);
+    return /^0/.test(c) ? '="' + c + '"' : c;
+  }
+
   function exportCsv(rows) {
     var lines = [CSV_HEAD.map(csvCell).join(',')];
     rows.forEach(function (r) {
-      lines.push([cleanCode(r.hsn_sc), r.desc || '', normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].map(csvCell).join(','));
+      lines.push([csvHsn(r.hsn_sc), r.desc || '', normalizeUqc(r.uqc), r.qty, r.rt, r.txval, r.iamt, r.camt, r.samt, r.csamt].map(csvCell).join(','));
     });
     return lines.join('\r\n') + '\r\n';
   }
@@ -1540,6 +1606,8 @@
     autoRepairHsn: autoRepairHsn,
     splitRow: splitRow,
     totals: totals,
+    reconcile: reconcile,
+    RECON_HEADS: RECON_HEADS,
     validate: validate,
     requiredLength: requiredLength,
     toUploadRow: toUploadRow,

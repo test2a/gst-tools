@@ -892,6 +892,52 @@ test('auto-fix leaves valid rows alone and skips a code with no nearby option', 
 });
 
 // ---------------------------------------------------------------------------
+// Reconciliation against entered figures
+// ---------------------------------------------------------------------------
+
+test('reconciliation ties within ₹1 and goes off otherwise', function () {
+  var rows = [
+    row({ hsn_sc: '0401', uqc: 'KGS', rt: 0, txval: 500, iamt: 0 }),        // zero-rate amount 500
+    row({ hsn_sc: '7308', uqc: 'SET', rt: 18, txval: 1000, iamt: 180 })     // taxable 1000, IGST 180
+  ];
+  var t = H.totals(rows);
+  assert.strictEqual(t.zero, 500);
+  assert.strictEqual(t.txval, 1500);
+  var exact = H.reconcile(rows, { zero: 500, txval: 1500, iamt: 180 }, 1);
+  assert.strictEqual(exact.ok, true);
+  assert.strictEqual(exact.active, true);
+  assert.ok(exact.heads.filter(function (h) { return h.key === 'camt'; })[0].state === 'unset', 'blank target is ignored');
+  var off = H.reconcile(rows, { txval: 1500, iamt: 150 }, 1);
+  assert.strictEqual(off.ok, false);
+  assert.strictEqual(off.heads.filter(function (h) { return h.key === 'iamt'; })[0].state, 'off');
+  assert.strictEqual(off.heads.filter(function (h) { return h.key === 'iamt'; })[0].diff, 30);
+  // within ₹1 ties
+  assert.strictEqual(H.reconcile(rows, { iamt: 180.8 }, 1).heads.filter(function (h) { return h.key === 'iamt'; })[0].state, 'ok');
+  assert.strictEqual(H.reconcile(rows, { iamt: 181.5 }, 1).heads.filter(function (h) { return h.key === 'iamt'; })[0].state, 'off');
+  assert.strictEqual(H.reconcile(rows, {}, 1).active, false);
+});
+
+// ---------------------------------------------------------------------------
+// CSV export keeps the leading zero on an HSN code
+// ---------------------------------------------------------------------------
+
+test('CSV export writes a leading-zero HSN as an Excel text formula and round-trips', function () {
+  var rows = H.withIds([
+    row({ hsn_sc: '40120', uqc: 'LTR', rt: 0, txval: 100, desc: 'Milk' }),
+    row({ hsn_sc: '7308', uqc: 'SET', rt: 18, txval: 100, iamt: 18, desc: 'Pipe' })
+  ], 1);
+  var csv = H.exportCsv(rows);
+  var lines = csv.split('\r\n');
+  assert.ok(csv.indexOf('"=""040120"""') !== -1, 'leading-zero HSN is a text formula: ' + lines[1]);
+  assert.ok(/^7308,/.test(lines[2]), 'a code with no leading zero stays plain: ' + lines[2]);
+  var back = H.parseImport({ kind: 'table', rows: X.parseCsvText(csv) });
+  assert.strictEqual(back.rows[0].hsn_sc, '040120');
+  assert.strictEqual(back.rows[1].hsn_sc, '7308');
+  assert.strictEqual(H.cleanCode('="02044300"'), '02044300');
+  assert.strictEqual(H.cleanCode('02044300'), '02044300');
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 

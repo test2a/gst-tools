@@ -552,6 +552,33 @@ tr:focus-within .row-tools { opacity: 1; }
 }
 .fix-cap .input { width: 74px; height: 30px; font-family: var(--font-mono); font-size: 11px; text-align: right; }
 
+/* Reconciliation: targets the user enters, red until the table matches */
+.recon-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-soft);
+  padding: 10px 12px;
+  transition: border-color .15s, background .15s;
+}
+.recon-panel.has-issue { border-color: color-mix(in srgb, var(--rose) 45%, var(--line)); background: color-mix(in srgb, var(--rose) 5%, var(--card-soft)); }
+.recon-panel.is-ok { border-color: color-mix(in srgb, var(--green) 40%, var(--line)); background: color-mix(in srgb, var(--green) 5%, var(--card-soft)); }
+.recon-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.recon-head b { font-size: 12.5px; color: var(--ink-soft); }
+.recon-head span { font-size: 11px; color: var(--muted); margin-left: 8px; }
+.recon-status { font-size: 11.5px; font-weight: 650; }
+.recon-status.off { color: var(--rose); }
+.recon-status.ok { color: var(--green); }
+.recon-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.recon-cell { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--card); min-width: 0; }
+.recon-cell label { display: block; font-size: 10px; font-weight: 650; color: var(--muted); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recon-cell .recon-input { width: 100%; height: 28px; font-family: var(--font-mono); font-size: 11px; padding: 2px 6px; }
+.recon-line { display: flex; justify-content: space-between; gap: 4px; margin-top: 4px; font-size: 10px; color: var(--faint); font-family: var(--font-mono); }
+.recon-cell.is-off { border-color: color-mix(in srgb, var(--rose) 50%, var(--line)); background: var(--rose-soft); }
+.recon-cell.is-off .recon-diff { color: var(--rose); font-weight: 700; }
+.recon-cell.is-ok { border-color: color-mix(in srgb, var(--green) 35%, var(--line)); }
+.recon-cell.is-ok .recon-diff { color: var(--green); font-weight: 700; }
+@media (max-width: 900px) { .recon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* Filter chips: one per problem bucket, count on the whole table */
 .hsn-buckets {
   display: flex; flex-wrap: wrap; gap: 6px;

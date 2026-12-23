@@ -28,6 +28,7 @@
     undo: [],
     filter: '',
     bucket: 'all',
+    recon: { outward: {}, inward: {} },
     importText: '',
     importFile: null
   };
@@ -95,8 +96,8 @@
 
   function save() {
     try {
-      localStorage.setItem(groups.outward, JSON.stringify({ rows: state.outward, turnoverKnown: state.turnoverKnown, turnover: state.turnover, above5Cr: state.above5Cr }));
-      localStorage.setItem(groups.inward, JSON.stringify({ rows: state.inward }));
+      localStorage.setItem(groups.outward, JSON.stringify({ rows: state.outward, recon: state.recon.outward, turnoverKnown: state.turnoverKnown, turnover: state.turnover, above5Cr: state.above5Cr }));
+      localStorage.setItem(groups.inward, JSON.stringify({ rows: state.inward, recon: state.recon.inward }));
     } catch (e) { /* private mode: keep working, just do not persist */ }
   }
 
@@ -105,12 +106,16 @@
       var o = JSON.parse(localStorage.getItem(groups.outward) || 'null');
       if (o) {
         state.outward = normalizeStored(H.withIds(o.rows || [], 1));
+        state.recon.outward = o.recon || {};
         state.turnoverKnown = !!o.turnoverKnown;
         state.turnover = o.turnover || null;
         state.above5Cr = !!o.above5Cr;
       }
       var i = JSON.parse(localStorage.getItem(groups.inward) || 'null');
-      if (i) state.inward = normalizeStored(H.withIds(i.rows || [], 1));
+      if (i) {
+        state.inward = normalizeStored(H.withIds(i.rows || [], 1));
+        state.recon.inward = i.recon || {};
+      }
     } catch (e) { /* start empty */ }
   }
 
@@ -189,6 +194,7 @@
     if (wrapAfter && scrollTop) wrapAfter.scrollTop = scrollTop;
     renderStatus();
     renderFilters(filterContext());
+    renderRecon();
     renderIssues();
     updateUndoButton();
     if (focusSelector) restoreFocus(focusSelector);
@@ -306,6 +312,54 @@
       return '<button class="filter-chip' + (active ? ' is-active' : '') + (n ? '' : ' is-empty') + '" data-action="filter-bucket" data-bucket="' + attr(key) + '">' +
         esc(H.FILTERS[key].label) + '<span class="chip-count">' + n + '</span></button>';
     }).join('');
+  }
+
+  // Reconciliation panel: inputs are built once so typing never loses focus;
+  // renderRecon only updates each head's actual/diff and red/green state.
+  function initReconGrid() {
+    var el = $('#reconGrid');
+    if (!el) return;
+    el.innerHTML = H.RECON_HEADS.map(function (h) {
+      return '<div class="recon-cell" data-recon="' + h.key + '">' +
+        '<label for="recon_' + h.key + '">' + esc(h.label) + '</label>' +
+        '<input class="input recon-input" id="recon_' + h.key + '" data-recon-input="' + h.key + '" type="text" inputmode="decimal" placeholder="Enter ₹" autocomplete="off">' +
+        '<div class="recon-line"><span class="recon-actual"></span><span class="recon-diff"></span></div>' +
+        '</div>';
+    }).join('');
+  }
+
+  function renderRecon() {
+    var panel = $('#reconPanel');
+    if (!panel) return;
+    var targets = state.recon[state.table] || {};
+    var res = H.reconcile(currentRows(), targets, 1);
+    var byKey = {};
+    res.heads.forEach(function (h) { byKey[h.key] = h; });
+    H.RECON_HEADS.forEach(function (h) {
+      var r = byKey[h.key];
+      var cell = panel.querySelector('[data-recon="' + h.key + '"]');
+      if (!cell) return;
+      var input = cell.querySelector('input');
+      if (input && document.activeElement !== input) input.value = targets[h.key] || '';
+      cell.className = 'recon-cell' + (r.state === 'off' ? ' is-off' : r.state === 'ok' ? ' is-ok' : '');
+      var a = cell.querySelector('.recon-actual');
+      var d = cell.querySelector('.recon-diff');
+      if (a) a.textContent = 'table ' + money(r.actual);
+      if (d) {
+        if (r.state === 'unset') d.textContent = '';
+        else if (r.state === 'ok') d.textContent = '✓ ties';
+        else d.textContent = (r.diff > 0 ? '+' : '') + money(r.diff);
+      }
+    });
+    panel.classList.toggle('has-issue', res.active && !res.ok);
+    panel.classList.toggle('is-ok', res.active && res.ok);
+    var st = $('#reconStatus');
+    if (st) {
+      if (!res.active) st.textContent = 'Enter one or more figures to reconcile';
+      else if (res.ok) st.textContent = 'Reconciled ✓';
+      else st.textContent = res.heads.filter(function (h) { return h.state === 'off'; }).length + ' off';
+      st.className = 'recon-status' + (res.active ? (res.ok ? ' ok' : ' off') : '');
+    }
   }
 
   function renderGrid() {
@@ -854,6 +908,15 @@
   function bindEvents() {
     document.addEventListener('input', function (e) {
       var t = e.target;
+      // Reconciliation target inputs: store as typed and re-compare live.
+      var reconKey = t.getAttribute && t.getAttribute('data-recon-input');
+      if (reconKey) {
+        state.recon[state.table] = state.recon[state.table] || {};
+        state.recon[state.table][reconKey] = t.value;
+        save();
+        renderRecon();
+        return;
+      }
       var field = t.getAttribute && t.getAttribute('data-hsn-field');
       if (!field) return;
       var id = t.getAttribute('data-ident');
@@ -866,6 +929,7 @@
       save();
       renderSummary();
       renderStatus();
+      renderRecon();
       markRowLive(id);
     });
 
@@ -1096,6 +1160,7 @@
     load();
     bindDrop();
     bindEvents();
+    initReconGrid();
     renderTableChrome();
     syncTurnoverControls();
     commit();

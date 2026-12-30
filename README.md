@@ -227,6 +227,8 @@ The header row is matched through the alias vocabulary ("Taxable Value (₹)", "
 
 **Taking it out.** Download a single table as JSON in the portal shape, the whole document (both tables under the offline utility's keys, with GSTIN and FY), a CSV for the worksheet, or copy a tab-separated block straight back into Excel.
 
+**Intermediate work files.** *Save work file* saves the current table (rows with descriptions, turnover settings and reconciliation targets) as a `GSTR9_HSN_work_<table>_<timestamp>.json`. Import several input files one after another, fix each and save it; *Combine work files* then loads any number of those saved files and appends each into the table it came from (a work file remembers whether it is Table 17 or Table 18), ready for the Combine buttons. A work file imported through the normal Import box is routed the same way.
+
 The tables are kept in the browser's local storage, so a reload does not lose work; clearing site data clears them. Nothing leaves the device.
 
 `node tools/make-masters.js --in <file.json>` refreshes the HSN/SAC master from the portal's own `HSN_SAC.xlsx` (converted to JSON rows `{ code, desc, type }`), and `node tools/make-masters.js` re-normalises the copy in the file.

@@ -1653,6 +1653,58 @@
     return lines.join('\r\n') + '\r\n';
   }
 
+  // ---------------------------------------------------------------------------
+  // Work files (intermediate saves)
+  //
+  // A snapshot of one table while it is being cleaned, so several input files
+  // can be fixed one at a time and then combined: the rows as edited (with
+  // descriptions), the turnover settings and the reconciliation targets are
+  // kept. A work file is a normal JSON document with format = gstr9-hsn-work;
+  // rowsFromWork() reads it back, and the normal importer also accepts it
+  // because it carries a rows array.
+  // ---------------------------------------------------------------------------
+  var WORK_FORMAT = 'gstr9-hsn-work';
+
+  function toWorkRow(row) {
+    return {
+      hsn_sc: cleanCode(row.hsn_sc),
+      desc: cleanText(row.desc),
+      uqc: normalizeUqc(row.uqc),
+      qty: round2(numOr0(row.qty)),
+      txval: round2(numOr0(row.txval)),
+      rt: round2(cleanRate(row.rt)),
+      iamt: round2(numOr0(row.iamt)),
+      camt: round2(numOr0(row.camt)),
+      samt: round2(numOr0(row.samt)),
+      csamt: round2(numOr0(row.csamt))
+    };
+  }
+
+  function exportWork(rows, meta) {
+    meta = meta || {};
+    var doc = {
+      format: WORK_FORMAT,
+      version: 1,
+      savedAt: new Date().toISOString(),
+      table: meta.table === 'inward' ? 'inward' : 'outward',
+      rows: (rows || []).map(toWorkRow)
+    };
+    if (meta.settings) doc.settings = meta.settings;
+    if (meta.recon) doc.recon = meta.recon;
+    return doc;
+  }
+
+  function isWorkFile(doc) {
+    return !!(doc && typeof doc === 'object' && doc.format === WORK_FORMAT && Array.isArray(doc.rows));
+  }
+
+  // Rows from a saved work file, normalised to the engine's row shape (no id;
+  // the app gives fresh ids so two files cannot collide).
+  function rowsFromWork(doc) {
+    if (!isWorkFile(doc)) return [];
+    return doc.rows.map(function (r) { return normalizeRow(r); });
+  }
+
   return {
     version: APP_VERSION,
     FIELDS: FIELDS,
@@ -1712,6 +1764,10 @@
     exportJson: exportJson,
     exportDocument: exportDocument,
     tablesSummary: tablesSummary,
-    exportCsv: exportCsv
+    exportCsv: exportCsv,
+    exportWork: exportWork,
+    isWorkFile: isWorkFile,
+    rowsFromWork: rowsFromWork,
+    WORK_FORMAT: WORK_FORMAT
   };
 });

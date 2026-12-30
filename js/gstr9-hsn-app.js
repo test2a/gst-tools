@@ -136,7 +136,13 @@
   }
 
   function pushUndo(label) {
-    state.undo.push({ table: state.table, rows: currentRows().map(H.cloneRow), label: label });
+    state.undo.push({
+      table: state.table,
+      rows: currentRows().map(H.cloneRow),
+      outward: state.outward.map(H.cloneRow),
+      inward: state.inward.map(H.cloneRow),
+      label: label
+    });
     if (state.undo.length > 50) state.undo.shift();
     updateUndoButton();
   }
@@ -144,8 +150,9 @@
   function undo() {
     var last = state.undo.pop();
     if (!last) return;
-    state.table = last.table;
-    if (last.table === 'inward') state.inward = last.rows; else state.outward = last.rows;
+    if (last.outward) state.outward = last.outward;
+    if (last.inward) state.inward = last.inward;
+    if (last.table) state.table = last.table;
     updateUndoButton();
     commit('Undone: ' + last.label);
   }
@@ -618,6 +625,18 @@
   function handleFileBuffer(buf, name, kind) {
     if (kind === 'json') {
       var text = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+      var workDoc = null;
+      try { workDoc = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch (e) { /* applyImport reports */ }
+      if (H.isWorkFile(workDoc)) {
+        // A saved work file knows which table it came from.
+        applyWorkResults([{
+          name: name,
+          table: workDoc.table === 'inward' ? 'inward' : 'outward',
+          rows: H.rowsFromWork(workDoc),
+          settings: workDoc.settings
+        }]);
+        return;
+      }
       applyImport({ kind: 'json', text: text, source: name }, name);
       return;
     }
@@ -866,6 +885,93 @@
     if (!currentRows().length) { toast('No rows to download'); return; }
     download('GSTR9_' + state.table.toUpperCase() + '_HSN.csv', H.exportCsv(currentRows()), 'text/csv;charset=utf-8');
     toast('Downloaded the table as CSV');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Intermediate work files: save one table as it stands (edited rows, with
+  // descriptions and settings), then later load several such files and
+  // combine their rows into the annual tables.
+  // ---------------------------------------------------------------------------
+
+  function saveWorkFile() {
+    var rows = currentRows();
+    if (!rows.length) { toast('No rows to save in this table'); return; }
+    var doc = H.exportWork(rows, {
+      table: state.table,
+      settings: { turnoverKnown: state.turnoverKnown, turnover: state.turnover, above5Cr: state.above5Cr },
+      recon: reconState()
+    });
+    var stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    download('GSTR9_HSN_work_' + state.table + '_' + stamp + '.json', JSON.stringify(doc, null, 2) + '\n', 'application/json');
+    toast('Saved ' + rows.length + ' ' + plural(rows.length, 'row') + ' to a work file');
+  }
+
+  function combineWorkFiles() {
+    var input = $('#workCombineInput');
+    if (input) { input.value = ''; input.click(); }
+  }
+
+  function onWorkFilesChosen() {
+    var input = $('#workCombineInput');
+    if (!input || !input.files || !input.files.length) return;
+    var files = Array.prototype.slice.call(input.files);
+    Promise.all(files.map(function (file) {
+      return file.text().then(function (text) {
+        var doc;
+        try { doc = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
+        catch (e) { return { name: file.name, error: 'not valid JSON' }; }
+        if (H.isWorkFile(doc)) {
+          return { name: file.name, table: doc.table === 'inward' ? 'inward' : 'outward', rows: H.rowsFromWork(doc), settings: doc.settings };
+        }
+        // A plain HSN JSON (or GSTR-9 shaped file) goes to the current table.
+        try {
+          return { name: file.name, table: state.table, rows: H.rowsFromJson(text) };
+        } catch (e2) {
+          return { name: file.name, error: 'not a work file or HSN JSON' };
+        }
+      }, function () { return { name: file.name, error: 'could not read the file' }; });
+    })).then(function (results) {
+      applyWorkResults(results);
+    });
+  }
+
+  function applyWorkResults(results) {
+    var addOut = [];
+    var addIn = [];
+    var errors = [];
+    var parts = [];
+    var fileSettings = null;
+    results.forEach(function (r) {
+      if (r.error) { errors.push(r.name + ': ' + r.error); return; }
+      var rows = r.rows || [];
+      if (!rows.length) { errors.push(r.name + ': no HSN rows found'); return; }
+      var seed = Date.now() + Math.floor(Math.random() * 1000);
+      if (r.table === 'inward') addIn = addIn.concat(H.withIds(rows, seed));
+      else addOut = addOut.concat(H.withIds(rows, seed));
+      if (r.settings && !fileSettings) fileSettings = r.settings;
+      parts.push(r.name + ' (' + rows.length + ' ' + plural(rows.length, 'row') + ' → ' + (r.table === 'inward' ? 'Table 18' : 'Table 17') + ')');
+    });
+    if (!addOut.length && !addIn.length) {
+      setImportMessage('err', errors.length ? errors.join('; ') : 'No rows found in the work files.');
+      return;
+    }
+    pushUndo('combine work files');
+    if (addOut.length) state.outward = state.outward.concat(addOut);
+    if (addIn.length) state.inward = state.inward.concat(addIn);
+    // Adopt turnover settings from a work file when none are set here.
+    if (!state.turnoverKnown && !state.above5Cr && fileSettings) {
+      state.turnoverKnown = !!fileSettings.turnoverKnown;
+      state.turnover = fileSettings.turnover || null;
+      state.above5Cr = !!fileSettings.above5Cr;
+      syncTurnoverControls();
+    }
+    if (!currentRows().length) state.table = addOut.length ? 'outward' : 'inward';
+    buildRateRecon();
+    commit('');
+    var msg = 'Combined ' + parts.length + ' ' + plural(parts.length, 'file') + ': ' + parts.join(', ');
+    if (errors.length) msg += '. Skipped: ' + errors.join('; ');
+    setImportMessage(errors.length ? 'err' : 'ok', msg + '. Use the Combine buttons to merge duplicate keys.');
+    toast('Added ' + (addOut.length + addIn.length) + ' ' + plural(addOut.length + addIn.length, 'row') + ' from ' + parts.length + ' ' + plural(parts.length, 'file'));
   }
 
   function copyTable() {
@@ -1179,6 +1285,10 @@
         loadDemo();
       } else if (action === 'download-csv') {
         downloadCsv();
+      } else if (action === 'save-work') {
+        saveWorkFile();
+      } else if (action === 'combine-work') {
+        combineWorkFiles();
       } else if (action === 'copy-table') {
         copyTable();
       } else if (action === 'import-paste') {
@@ -1212,6 +1322,8 @@
 
     var fi = $('#importFile');
     if (fi) fi.addEventListener('change', importFile);
+    var wci = $('#workCombineInput');
+    if (wci) wci.addEventListener('change', onWorkFilesChosen);
 
     var filter = $('#filterInput');
     if (filter) filter.addEventListener('input', function () { state.filter = filter.value; renderGrid(); renderStatus(); });

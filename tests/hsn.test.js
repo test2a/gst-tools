@@ -988,6 +988,37 @@ test('the inference list holds the current GST slabs, including 3%, 28% and 40%'
 });
 
 // ---------------------------------------------------------------------------
+// Work files (intermediate saves)
+// ---------------------------------------------------------------------------
+
+test('a work file keeps rows, descriptions and settings and reads back', function () {
+  var rows = H.withIds([
+    row({ hsn_sc: '0401', desc: 'Milk', uqc: 'LTR', qty: 2, rt: 0, txval: 500 }),
+    row({ hsn_sc: '7308', desc: 'Pipe', uqc: 'SET', qty: 1, rt: 18, txval: 1000, iamt: 180 })
+  ], 1);
+  var doc = H.exportWork(rows, { table: 'inward', settings: { turnoverKnown: true, turnover: 60000000, above5Cr: false }, recon: { txval: '1500' } });
+  assert.strictEqual(H.isWorkFile(doc), true);
+  assert.strictEqual(doc.table, 'inward');
+  assert.strictEqual(doc.rows.length, 2);
+  assert.strictEqual(doc.rows[0].desc, 'Milk');
+  assert.strictEqual(doc.rows[0].hsn_sc, '0401');
+  assert.deepStrictEqual(doc.settings, { turnoverKnown: true, turnover: 60000000, above5Cr: false });
+  // round-trip through JSON and the normal importer (rows array)
+  var text = JSON.stringify(doc);
+  var parsedDoc = JSON.parse(text);
+  assert.strictEqual(H.isWorkFile(parsedDoc), true);
+  var back = H.rowsFromWork(parsedDoc);
+  assert.strictEqual(back.length, 2);
+  assert.strictEqual(back[0].desc, 'Milk');
+  assert.strictEqual(back[1].iamt, 180);
+  // the normal JSON import path also reads it (it carries a rows array)
+  var imp = H.parseImport({ kind: 'json', text: text });
+  assert.strictEqual(imp.rows.length, 2);
+  // not a work file
+  assert.strictEqual(H.isWorkFile({ rows: [] }), false);
+});
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 
